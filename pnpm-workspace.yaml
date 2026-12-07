@@ -11,8 +11,11 @@ overrides:
   handlebars: 4.7.10
   undici: 8.12.2
   seroval: 1.6.11
-  engine.io: 6.6.10
-  dompurify: 3.4.17
+  engine.io: 6.6.13
+  dompurify: 3.5.0
+  cross-spawn@7: 7.1.1
+  ws@8: 8.23.0
+  terser@5: 5.51.3
   source-map-js: 1.2.2
   ip-address: 10.7.4
   brace-expansion@1: 1.1.21
@@ -24,8 +27,10 @@ overrides:
   qs: 6.16.1
   body-parser@2: 2.4.0
   # These advisories have no patched release in the affected major lines.
-  'glob@>=9 <14.0.2': 14.0.2
-  'minimatch@>=7 <11.0.1': 11.0.1
+  'glob@>=9 <14.0.6': 14.0.6
+  'minimatch@>=7 <11.0.10': 11.0.10
+  # Newer test-exclude supports patched glob without the legacy callback API.
+  'babel-plugin-istanbul@7>test-exclude': 7.0.2
 allowBuilds:
   # bullmq's anonymous-usage telemetry postinstall ping - no functional need, denied.
   '@scarf/scarf': false
