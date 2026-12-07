@@ -383,16 +383,6 @@ export function ConfigurableTable<T>({
           )}
         </TableBody>
       </Table>
-      <div className="mt-2 flex justify-end">
-        <PaginationControls
-          page={page}
-          pageCount={pageCount}
-          total={total}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          busy={remote?.busy}
-        />
-      </div>
       {open && (
         <ColumnSettingsDialog
           open={open}

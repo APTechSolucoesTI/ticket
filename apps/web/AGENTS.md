@@ -8,3 +8,8 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+## Paginação de listagens
+
+Exiba o intervalo de registros, `Página atual de total` e os controles de
+navegação apenas na paginação superior.

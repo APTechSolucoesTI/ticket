@@ -203,6 +203,8 @@ try {
   );
   await page.goto(`${app.origin}/tickets`);
   await waitForText("1–10 de 1205");
+  const pagination = page.getByRole("navigation", { name: "Paginação da listagem", exact: true });
+  assert.equal(await pagination.count(), 1);
   assert.equal(await page.locator("tbody tr").count(), 10);
   const firstSubject = page.getByRole("link", { name: "Chamado 1205", exact: true });
   const detailUrl = new URL(await firstSubject.getAttribute("href"), app.origin);
@@ -314,6 +316,7 @@ try {
   await waitForText("1–10 de 1205");
   await page.getByRole("button", { name: "Exibir tickets em kanban" }).click();
   await page.getByText("O quadro exibe os tickets da página atual.", { exact: true }).waitFor();
+  assert.equal(await pagination.count(), 1);
   await page.getByRole("button", { name: "Exibir tickets em lista" }).click();
   await waitForText("1–10 de 1205");
   await page.goto(`${app.origin}/tickets?page=3`);
@@ -410,10 +413,7 @@ try {
       );
     }
     if (name === "mobile") {
-      await page
-        .getByRole("navigation", { name: "Paginação da listagem", exact: true })
-        .last()
-        .scrollIntoViewIfNeeded();
+      await page.locator("table").scrollIntoViewIfNeeded();
       const offset = await page.locator("table").evaluate((table) => {
         const scroll = table.parentElement;
         scroll.scrollLeft = scroll.scrollWidth;

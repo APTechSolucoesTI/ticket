@@ -328,14 +328,6 @@ function TicketsInbox() {
               O quadro exibe os tickets da página atual.
             </p>
             <TicketInboxKanban tickets={tickets} />
-            <PaginationControls
-              page={remote.page}
-              pageSize={remote.pageSize}
-              total={remote.total}
-              pageCount={Math.max(1, Math.ceil(remote.total / remote.pageSize))}
-              onPageChange={remote.onPageChange}
-              busy={remote.busy}
-            />
           </div>
         )}
       </div>

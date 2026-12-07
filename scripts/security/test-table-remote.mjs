@@ -329,9 +329,15 @@ test("applying columns preserves an external page-size change while the dialog i
 test("remote rows are not paginated a second time and display the server total", async (t) => {
   const f = await fixture(t);
   assert.equal(f.container.querySelectorAll("tbody tr").length, 30);
-  assert.ok(f.container.textContent.includes("51–100 de 1205"));
-  assert.ok(f.container.textContent.includes("Página 2 de 25"));
-  assert.equal(f.container.querySelectorAll('nav[aria-label="Paginação da listagem"]').length, 2);
+  const pagers = f.container.querySelectorAll('nav[aria-label="Paginação da listagem"]');
+  assert.equal(pagers.length, 1);
+  const [pager] = pagers;
+  assert.match(pager.textContent, /Página 2 de 25/);
+  assert.match(pager.parentElement.textContent, /51–100 de 1205/);
+  assert.ok(
+    pager.compareDocumentPosition(f.container.querySelector("table")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
 });
 test("remote pagination and sorting call the server controller without sorting the page locally", async (t) => {
   const f = await fixture(t);
