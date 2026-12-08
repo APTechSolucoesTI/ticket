@@ -226,7 +226,9 @@ SelectTrigger.displayName = "SelectTrigger";
 type ContentProps = React.ComponentPropsWithoutRef<typeof PopoverContent> & {
   position?: "item-aligned" | "popper";
   searchPlaceholder?: string;
-  emptyMessage?: string;
+  emptyMessage?: React.ReactNode;
+  /** Use controlled search when the consumer supplies the filtered options. */
+  search?: { value: string; onValueChange(value: string): void; maxLength?: number };
 };
 const SelectContent = React.forwardRef<HTMLDivElement, ContentProps>(
   (
@@ -236,6 +238,7 @@ const SelectContent = React.forwardRef<HTMLDivElement, ContentProps>(
       position: _position,
       searchPlaceholder = "Buscar opções…",
       emptyMessage = "Nenhuma opção encontrada.",
+      search,
       onOpenAutoFocus,
       ...props
     },
@@ -267,8 +270,20 @@ const SelectContent = React.forwardRef<HTMLDivElement, ContentProps>(
           }
         }}
       >
-        <Command label="Buscar opções" defaultValue={select.value} filter={filterOption}>
-          <CommandInput ref={input} placeholder={searchPlaceholder} aria-label="Buscar opções" />
+        <Command
+          label="Buscar opções"
+          defaultValue={select.value}
+          filter={filterOption}
+          shouldFilter={!search}
+        >
+          <CommandInput
+            ref={input}
+            placeholder={searchPlaceholder}
+            aria-label="Buscar opções"
+            value={search?.value}
+            onValueChange={search?.onValueChange}
+            maxLength={search?.maxLength}
+          />
           <CommandList
             ref={list}
             label="Opções"

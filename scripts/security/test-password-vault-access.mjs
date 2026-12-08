@@ -97,8 +97,10 @@ try {
   const requests = [];
   const listQueries = [];
   const auditQueries = [];
+  const optionQueries = [];
   let delayed;
   let rejectCreate = true;
+  let rejectEquipmentSearch = true;
   await page.route(/\/backend\/vault\/entries(?:[/?].*)?$/, async (route) => {
     const url = new URL(route.request().url());
     const action = url.pathname.split("/").at(-1);
@@ -160,15 +162,22 @@ try {
     else await route.fulfill({ status: 204 });
   });
   await page.route(/\/backend\/vault\/options(?:\?|$)/, async (route) => {
-    const companyId = new URL(route.request().url()).searchParams.get("companyId");
+    const parameters = new URL(route.request().url()).searchParams;
+    const companyId = parameters.get("companyId");
+    const search = parameters.get("search");
+    optionQueries.push(Object.fromEntries(parameters));
+    if (companyId === "company-id" && search === "Equipamento de teste" && rejectEquipmentSearch) {
+      rejectEquipmentSearch = false;
+      return route.fulfill({ status: 503, json: { message: "Consulta indisponível." } });
+    }
     await route.fulfill({
       json: {
-        companies: [
-          { id: "company-id", name: "Empresa de teste" },
-          { id: "another-company", name: "Outra empresa" },
-        ],
+        companies:
+          !companyId && search === "Outra empresa"
+            ? [{ id: "another-company", name: "Outra empresa" }]
+            : [{ id: "company-id", name: "Empresa de teste" }],
         equipments:
-          companyId === "company-id"
+          companyId === "company-id" && search === "Equipamento de teste"
             ? [{ id: "test-equipment", name: "Equipamento de teste" }]
             : [],
       },
@@ -205,6 +214,15 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
 
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const combobox = (name) => page.getByRole("combobox", { name, exact: true });
+  async function selectOption(field, option, search) {
+    await combobox(field).click();
+    if (search) {
+      await combobox("Buscar opções").fill(search);
+      await page.clock.runFor(400);
+    }
+    await page.getByRole("option", { name: option, exact: true }).click();
+  }
   const secret = page.getByText("Synthetic protected value", { exact: true });
   const password = page.getByLabel("Senha atual da sua conta", { exact: true });
   const dialog = page.getByRole("dialog", { name: "Servidor de teste" });
@@ -423,8 +441,8 @@ try {
     await page.getByRole("menuitem", { name, exact: true }).click();
   }
   await chooseRowAction("Transferir para outro cliente");
-  await page.getByLabel("Cliente de destino", { exact: true }).selectOption("another-company");
-  assert.equal(await page.getByLabel("Equipamento de destino", { exact: true }).inputValue(), "");
+  await selectOption("Cliente de destino", "Outra empresa", "Outra empresa");
+  assert.equal(await combobox("Equipamento de destino").innerText(), "Sem equipamento");
   await password.fill(requestBody.currentPassword);
   delayed = new Promise((resolve) => {
     release = resolve;
@@ -502,12 +520,33 @@ try {
   });
 
   await button("Cadastrar teste").click();
-  const company = page.getByLabel("Cliente", { exact: true });
-  const equipment = page.getByLabel("Equipamento", { exact: true });
-  await company.selectOption("company-id");
-  await equipment.selectOption("test-equipment");
-  await company.selectOption("another-company");
-  assert.equal(await equipment.inputValue(), "");
+  const equipment = combobox("Equipamento");
+  assert.equal(await equipment.isDisabled(), true);
+  await selectOption("Cliente", "Empresa de teste");
+  await equipment.click();
+  await combobox("Buscar opções").fill("Sem correspondência");
+  await page.clock.runFor(400);
+  await page.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await equipment.innerText(), "Sem equipamento");
+  await equipment.click();
+  await combobox("Buscar opções").fill("Equipamento de teste");
+  await page.clock.runFor(400);
+  await button("Tentar novamente").press("Enter");
+  await page.getByRole("option", { name: "Equipamento de teste", exact: true }).click();
+  assert.deepEqual(optionQueries.at(-1), {
+    companyId: "company-id",
+    search: "Equipamento de teste",
+  });
+  assert.equal(await equipment.innerText(), "Equipamento de teste");
+  await selectOption("Cliente", "Outra empresa", "Outra empresa");
+  assert.deepEqual(optionQueries.at(-1), { search: "Outra empresa" });
+  assert.equal(await equipment.innerText(), "Sem equipamento");
+  await combobox("Categoria").press("ArrowDown");
+  await combobox("Buscar opções").fill("Servidor");
+  await page.getByRole("option", { name: "Servidor", exact: true }).waitFor();
+  await button("Concluir").click();
+  assert.equal(await combobox("Categoria").innerText(), "Servidor");
   await page.getByLabel("Título", { exact: true }).fill("Nova credencial de teste");
   await button("Gerador de senhas").click();
   await button("Preencher senha gerada").click();
@@ -544,7 +583,7 @@ try {
       requestId,
       equipmentId: null,
       title: "Nova credencial de teste",
-      category: "other",
+      category: "server",
       address: null,
       port: null,
       tags: [],

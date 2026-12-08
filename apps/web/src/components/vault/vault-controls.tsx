@@ -1,12 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { backendClient } from "@/lib/backend-client";
 import { cn } from "@/lib/utils";
 import { useVaultSearch } from "./use-vault-action";
 import { buildVaultPath, type VaultOption, type VaultOptions } from "./vault-model";
+
+const noOption = "none";
 
 export function VaultOptionSelect({
   kind,
@@ -34,84 +42,84 @@ export function VaultOptionSelect({
   excludeId?: string;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const search = useVaultSearch(text);
   const canQuery = !disabled && (kind === "companies" || !!companyId);
+  const searchText = text.trim();
+  const waitingForSearch = searchText !== search;
   const result = useQuery({
     queryKey: [...queryScope, "options", { companyId, ticketId, search }],
     queryFn: () =>
       backendClient.get<VaultOptions>(
         buildVaultPath("/vault/options", { companyId, ticketId, search }),
       ),
-    enabled: canQuery,
+    enabled: canQuery && open && !waitingForSearch,
     staleTime: 30_000,
     retry: false,
   });
-  const found = (result.data?.[kind] ?? []).filter((option) => option.id !== excludeId);
+  const loading = waitingForSearch || result.isFetching || result.isPending;
+  const loaded = !loading && result.isSuccess;
+  const found = loaded ? result.data[kind].filter((option) => option.id !== excludeId) : [];
   const options =
-    value && !found.some((option) => option.id === value.id) ? [value, ...found] : found;
+    value && !searchText && (!open || loaded) && !found.some((option) => option.id === value.id)
+      ? [value, ...found]
+      : found;
+  const emptyMessage = loading ? (
+    <span role="status">Buscando opções…</span>
+  ) : result.isError ? (
+    <div className="grid justify-items-center gap-2 text-destructive" role="alert">
+      <span>Não foi possível buscar opções.</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onKeyDown={(event) => {
+          // Keep Enter on this button from being handled as option selection.
+          if (event.key === "Enter") event.stopPropagation();
+        }}
+        onClick={() => void result.refetch()}
+      >
+        Tentar novamente
+      </Button>
+    </div>
+  ) : undefined;
+
   return (
     <div className="grid content-start gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      <select
-        id={id}
-        className={vaultSelectClass}
+      <Label htmlFor={id}>
+        {label}
+        {required && <span aria-hidden="true"> *</span>}
+      </Label>
+      <Select
         value={value?.id ?? ""}
         required={required}
         disabled={!canQuery}
-        onChange={(event) =>
-          onChange(options.find((option) => option.id === event.target.value) ?? null)
-        }
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setText("");
+        }}
+        onValueChange={(next) => onChange(options.find((option) => option.id === next) ?? null)}
       >
-        <option value="">{emptyLabel}</option>
-        {options.map((option) => (
-          <option key={option.id} value={option.id}>
-            {option.name}
-          </option>
-        ))}
-      </select>
-      {canQuery && (
-        <>
-          <Label className="sr-only" htmlFor={`${id}-search`}>
-            Buscar {label.toLocaleLowerCase("pt-BR")}
-          </Label>
-          <Input
-            id={`${id}-search`}
-            className="h-11 text-sm sm:h-8"
-            type="search"
-            maxLength={100}
-            placeholder={`Buscar ${label.toLocaleLowerCase("pt-BR")}…`}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          {result.isFetching && (
-            <p role="status" className="text-xs text-muted-foreground">
-              Buscando opções…
-            </p>
+        <SelectTrigger id={id} className={vaultInputClass} aria-required={required || undefined}>
+          <SelectValue placeholder={emptyLabel}>{value?.name}</SelectValue>
+        </SelectTrigger>
+        <SelectContent
+          aria-label={`Selecionar ${label.toLocaleLowerCase("pt-BR")}`}
+          search={{ value: text, onValueChange: setText, maxLength: 100 }}
+          emptyMessage={emptyMessage}
+        >
+          {!required && !searchText && loaded && (
+            <SelectItem value={noOption}>{emptyLabel}</SelectItem>
           )}
-          {result.isSuccess && !result.isFetching && found.length === 0 && (
-            <p role="status" className="text-xs text-muted-foreground">
-              Nenhuma opção encontrada.
-            </p>
-          )}
-          {result.isError && (
-            <div
-              className="flex flex-wrap items-center gap-2 text-xs text-destructive"
-              role="alert"
-            >
-              <span>Não foi possível buscar opções.</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void result.refetch()}
-              >
-                Tentar novamente
-              </Button>
-            </div>
-          )}
-        </>
-      )}
+          {options.map((option) => (
+            <SelectItem key={option.id} value={option.id}>
+              {option.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
