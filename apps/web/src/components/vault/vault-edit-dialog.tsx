@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -15,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { backendClient } from "@/lib/backend-client";
+import { cn } from "@/lib/utils";
 import { useVaultAction } from "./use-vault-action";
 import {
   VaultActionError,
@@ -222,11 +224,12 @@ function PasswordGenerator({
 function VaultEntryText({
   label,
   error,
+  className,
   ...props
 }: ComponentProps<typeof Input> & { label: string; error?: string }) {
   const id = useId();
   return (
-    <div className="grid content-start gap-2">
+    <div className={cn("grid content-start gap-2", className)}>
       <Label htmlFor={id}>{label}</Label>
       <Input
         {...props}
@@ -387,25 +390,26 @@ export function VaultEditDialog({
       }}
     >
       <DialogContent
-        windowControls={false}
-        showCloseButton={false}
+        onBeforeMinimize={() => {
+          if (action.isBusy()) return false;
+          form.resetField("currentPassword");
+          return true;
+        }}
         onCloseAutoFocus={restoreFocus}
         onEscapeKeyDown={(event) => {
           if (action.isBusy()) event.preventDefault();
         }}
-        className="max-w-2xl rounded-lg motion-reduce:animate-none"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-5xl"
       >
         <DialogHeader>
-          <DialogTitle className="border-0 bg-transparent p-0 text-xl font-semibold tracking-tight normal-case text-foreground">
-            {entry ? "Editar credencial" : "Nova credencial"}
-          </DialogTitle>
+          <DialogTitle>{entry ? "Editar credencial" : "Nova credencial"}</DialogTitle>
           <DialogDescription>
             {entry
               ? "Campos protegidos em branco preservam o conteúdo atual."
               : "Informe uma senha, um segredo ou uma nota para guardar no cofre."}
           </DialogDescription>
         </DialogHeader>
-        <form className="grid gap-4" onSubmit={form.handleSubmit(save)}>
+        <form className="space-y-4" onSubmit={form.handleSubmit(save)}>
           <VaultFieldset label="Vínculo" className="sm:grid-cols-2">
             {entry || scope.companyId ? (
               <div className="grid content-start gap-2">
@@ -468,16 +472,17 @@ export function VaultEditDialog({
               )
             )}
           </VaultFieldset>
-          <VaultFieldset label="Identificação" className="sm:grid-cols-2">
+          <VaultFieldset label="Identificação" className="sm:grid-cols-2 lg:grid-cols-4">
             <VaultEntryText
               label="Título"
+              className="lg:col-span-2"
               autoComplete="off"
               required
               maxLength={160}
               error={errors.title?.message}
               {...form.register("title")}
             />
-            <div className="grid content-start gap-2">
+            <div className="grid content-start gap-2 lg:col-span-2">
               <Label htmlFor={`${id}-category`}>Categoria</Label>
               <select
                 id={`${id}-category`}
@@ -493,6 +498,7 @@ export function VaultEditDialog({
             </div>
             <VaultEntryText
               label="Endereço"
+              className="lg:col-span-3"
               autoComplete="off"
               maxLength={512}
               error={errors.address?.message}
@@ -507,6 +513,7 @@ export function VaultEditDialog({
             />
             <VaultEntryText
               label="Tags (separadas por vírgula)"
+              className="lg:col-span-2"
               autoComplete="off"
               maxLength={840}
               error={errors.tags?.message}
@@ -514,16 +521,20 @@ export function VaultEditDialog({
             />
             <VaultEntryText
               label="Data de expiração"
+              className="lg:col-span-2"
               type="date"
               error={errors.expiresAt?.message}
               {...form.register("expiresAt")}
             />
           </VaultFieldset>
-          <VaultFieldset label="Campos protegidos">
+          <VaultFieldset label="Campos protegidos" className="sm:grid-cols-2">
             {vaultFields.map((field) => {
               const label = vaultFieldLabels[field];
               return (
-                <div key={field} className="grid gap-2">
+                <div
+                  key={field}
+                  className={cn("grid content-start gap-2", field === "notes" && "sm:col-span-2")}
+                >
                   {field === "notes" ? (
                     <div className="grid gap-2">
                       <Label htmlFor={`${id}-notes`}>{label}</Label>
@@ -572,6 +583,7 @@ export function VaultEditDialog({
           {requiresPassword && (
             <VaultEntryText
               label="Senha atual da sua conta"
+              className="sm:max-w-sm"
               type="password"
               autoComplete="current-password"
               maxLength={vaultCurrentPasswordMax}
@@ -581,10 +593,10 @@ export function VaultEditDialog({
             />
           )}
           <VaultActionError>{error}</VaultActionError>
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               className={vaultButtonClass}
               onClick={dismiss}
               disabled={action.busy}
@@ -594,7 +606,7 @@ export function VaultEditDialog({
             <Button type="submit" className={vaultButtonClass} disabled={action.busy}>
               {action.busy ? "Salvando…" : "Salvar credencial"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

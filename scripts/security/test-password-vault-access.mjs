@@ -197,7 +197,7 @@ try {
         ],
         total: 1,
         page: 1,
-        pageSize: 10,
+        pageSize: Number(url.searchParams.get("pageSize")),
       },
     });
   });
@@ -303,6 +303,7 @@ try {
   await page.reload();
   await button("Editar teste").click();
   const edit = page.getByRole("dialog", { name: "Editar credencial" });
+  await edit.getByRole("button", { name: "Maximizar janela" }).waitFor();
   const protectedField = page.getByLabel("Senha / segredo", { exact: true });
   assert.equal(await protectedField.inputValue(), "");
   assert.equal(await password.count(), 0);
@@ -314,6 +315,8 @@ try {
   await button("Salvando…").waitFor();
   try {
     assert.equal(await button("Cancelar").isDisabled(), true);
+    await edit.getByRole("button", { name: "Minimizar janela" }).click();
+    assert.equal(await edit.isVisible(), true);
     await page.keyboard.press("Escape");
     assert.equal(await edit.isVisible(), true);
   } finally {
@@ -336,17 +339,31 @@ try {
   ]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), dark);
-    const list =
-      width < 768 ? page.getByRole("list", { name: "Credenciais" }) : page.getByRole("table");
-    await list.getByText("Primeira credencial", { exact: true }).waitFor();
+    await page.getByRole("table").getByText("Primeira credencial", { exact: true }).waitFor();
+    await button("Colunas").waitFor();
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       true,
     );
     const create = await button("Nova credencial").boundingBox();
     assert.ok(create && create.x >= 0 && create.x + create.width <= width);
-    if (width < 640) assert.ok(create.height >= 44);
+    if (width < 640) {
+      assert.ok(create.height >= 44);
+      const search = await page
+        .getByRole("textbox", { name: "Buscar credenciais por título" })
+        .boundingBox();
+      assert.ok(search && search.width >= 224, "mobile search leaves room for the placeholder");
+      await button("Mais ações para Primeira credencial").click();
+      await page.getByRole("menuitem", { name: "Visualizar", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+    }
   }
+  const newCredential = button("Nova credencial");
+  await newCredential.click();
+  const panelForm = page.getByRole("dialog", { name: "Nova credencial" });
+  await panelForm.getByRole("button", { name: "Fechar janela" }).click();
+  await panelForm.waitFor({ state: "detached" });
+  await newCredential.and(page.locator(":focus")).waitFor();
   await button("Próxima página").click();
   await page.getByRole("table").getByText("Segunda credencial", { exact: true }).waitFor();
   assert.deepEqual(listQueries.at(-1), {
@@ -371,8 +388,36 @@ try {
     .getByText("Pessoa de teste", { exact: true })
     .waitFor();
   assert.deepEqual(auditQueries.at(-1), { companyId: "company-id", page: "1", pageSize: "10" });
+  await button("Colunas").click();
+  const settings = page.getByRole("dialog", { name: "Configurar listagem" });
+  await settings.getByRole("combobox").click();
+  await page.getByRole("option", { name: "20 registros", exact: true }).click();
+  await settings.getByRole("button", { name: "Aplicar", exact: true }).click();
+  const audit = page.getByRole("region", { name: "Auditoria do cofre" });
+  await audit.getByRole("button", { name: "Colunas", exact: true }).waitFor({ state: "visible" });
+  await audit.getByRole("button", { name: "Colunas", exact: true }).click();
+  assert.equal(await settings.getByRole("combobox").innerText(), "20 registros");
+  await settings.getByRole("button", { name: "Cancelar", exact: true }).click();
+  assert.deepEqual(auditQueries.at(-1), { companyId: "company-id", page: "1", pageSize: "20" });
+  await audit.getByRole("button", { name: "Filtros", exact: true }).click();
+  const filterId = "123e4567-e89b-42d3-a456-426614174000";
+  await page.getByRole("textbox", { name: "ID da credencial" }).fill(filterId);
+  const filteredAudit = page.waitForResponse((response) =>
+    response.url().includes(`entryId=${filterId}`),
+  );
+  await page.getByRole("button", { name: "Aplicar filtros" }).click();
+  await filteredAudit;
+  assert.deepEqual(auditQueries.at(-1), {
+    companyId: "company-id",
+    entryId: filterId,
+    page: "1",
+    pageSize: "20",
+  });
 
   await button("Credenciais").click();
+  await button("Colunas").click();
+  assert.equal(await settings.getByRole("combobox").innerText(), "10 registros");
+  await settings.getByRole("button", { name: "Cancelar", exact: true }).click();
   async function chooseRowAction(name) {
     await button("Mais ações para Primeira credencial").click();
     await page.getByRole("menuitem", { name, exact: true }).click();
@@ -468,6 +513,17 @@ try {
   await button("Preencher senha gerada").click();
   const generated = await protectedField.inputValue();
   assert.equal(generated.length, 24);
+  const create = page.getByRole("dialog", { name: "Nova credencial" });
+  await password.fill(requestBody.currentPassword);
+  await create.getByRole("button", { name: "Minimizar janela" }).click();
+  await create.waitFor({ state: "hidden" });
+  await button("Restaurar Nova credencial").click();
+  assert.equal(await password.inputValue(), "");
+  assert.equal(await protectedField.inputValue(), generated);
+  assert.equal(
+    await page.getByLabel("Título", { exact: true }).inputValue(),
+    "Nova credencial de teste",
+  );
   await password.fill(requestBody.currentPassword);
   await button("Salvar credencial").click();
   await page
@@ -502,6 +558,19 @@ try {
   await button("Auditoria").click();
   const auditTable = page.getByRole("table", { name: "Eventos de auditoria" });
   await auditTable.getByText("ticket-id", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 900 });
+  const mobileAudit = page.getByRole("region", { name: "Auditoria do cofre" });
+  const auditBounds = await mobileAudit.boundingBox();
+  const filterBounds = await mobileAudit.getByRole("button", { name: "Filtros" }).boundingBox();
+  const columnBounds = await mobileAudit.getByRole("button", { name: "Colunas" }).boundingBox();
+  assert.ok(auditBounds && auditBounds.x + auditBounds.width <= 390);
+  assert.ok(filterBounds && columnBounds);
+  assert.ok(
+    filterBounds.y + filterBounds.height <= columnBounds.y ||
+      filterBounds.x + filterBounds.width <= columnBounds.x,
+    "mobile audit filters and columns do not overlap",
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.revokeTicketPermission());
   await auditTable.getByText("ticket-id", { exact: true }).waitFor({ state: "detached" });
   await button("Auditoria").click();

@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Ellipsis,
   Eye,
+  ListFilter,
   LockKeyhole,
   Pencil,
   Plus,
@@ -17,7 +18,6 @@ import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import {
   ConfigurableTable,
-  PaginationControls,
   type ListColumn,
   type SortState,
 } from "@/components/configurable-table";
@@ -25,6 +25,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/data-state";
 import { PageHeader } from "@/components/empty-stub";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useSavedTablePageSize } from "@/hooks/use-column-preferences";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/lib/auth";
 import { backendClient } from "@/lib/backend-client";
 import { useVaultSearch } from "./use-vault-action";
@@ -196,7 +198,7 @@ function EntryActions({
     onOpen(kind, entry, trigger.current);
   }
   return (
-    <>
+    <div className="flex items-center">
       {!mobile && (
         <>
           <Button
@@ -205,6 +207,7 @@ function EntryActions({
             size="icon"
             className={touchIcon}
             aria-label={`Visualizar ${entry.title}`}
+            disabled={open}
             onClick={(event) => onOpen("access", entry, event.currentTarget)}
           >
             <Eye aria-hidden="true" />
@@ -216,6 +219,7 @@ function EntryActions({
               size="icon"
               className={touchIcon}
               aria-label={`Editar ${entry.title}`}
+              disabled={open}
               onClick={(event) => onOpen("edit", entry, event.currentTarget)}
             >
               <Pencil aria-hidden="true" />
@@ -239,6 +243,7 @@ function EntryActions({
               className={touchIcon}
               aria-label={`Mais ações para ${entry.title}`}
               aria-haspopup="menu"
+              disabled={open}
             >
               <Ellipsis aria-hidden="true" />
             </Button>
@@ -289,7 +294,7 @@ function EntryActions({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-    </>
+    </div>
   );
 }
 
@@ -319,7 +324,7 @@ function FilterBar({
   const companyId = scope.companyId ?? filters.company?.id;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="relative w-full sm:max-w-80">
+      <div className="relative min-w-[min(14rem,100%)] max-w-80 flex-1">
         <Label className="sr-only" htmlFor={`${id}-title`}>
           Buscar credenciais por título
         </Label>
@@ -331,7 +336,7 @@ function FilterBar({
           id={`${id}-title`}
           ref={searchRef}
           className="h-11 pl-9 pr-12 text-sm sm:h-8 sm:pr-9"
-          placeholder="Buscar pelo título da credencial…"
+          placeholder="Buscar pelo título…"
           value={title}
           maxLength={160}
           onChange={(event) => setTitle(event.target.value)}
@@ -355,6 +360,7 @@ function FilterBar({
       <Popover>
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" size="sm" className={vaultButtonClass}>
+            <ListFilter aria-hidden="true" />
             {optionsCount ? `Filtros (${optionsCount})` : "Filtros"}
           </Button>
         </PopoverTrigger>
@@ -502,6 +508,7 @@ function VaultPanelContent({
 }) {
   const client = useQueryClient();
   const id = useId();
+  const mobile = useIsMobile();
   const scoped = Boolean(scope.companyId || scope.equipmentId || scope.ticketId);
   const listKey = scope.equipmentId
     ? "vault-equipment"
@@ -604,17 +611,21 @@ function VaultPanelContent({
           variant="outline"
           size="sm"
           className={vaultButtonClass}
-          onClick={() => {
-            closeModal();
-            setShowAudit(!showAudit);
-          }}
+          disabled={!!modal}
+          onClick={() => setShowAudit(!showAudit)}
         >
           {showAudit ? <LockKeyhole aria-hidden="true" /> : <ClipboardList aria-hidden="true" />}
           {showAudit ? "Credenciais" : "Auditoria"}
         </Button>
       )}
       {canCreate && !showAudit && (
-        <Button type="button" className={vaultButtonClass} onClick={openCreate}>
+        <Button
+          type="button"
+          size="sm"
+          className={vaultButtonClass}
+          onClick={openCreate}
+          disabled={!!modal}
+        >
           <Plus aria-hidden="true" />
           Nova credencial
         </Button>
@@ -622,6 +633,7 @@ function VaultPanelContent({
     </>
   );
   const displayed = entries.data;
+  const listBusy = entries.isFetching || searchPending;
   const modalProps = {
     onClose: closeModal,
     restoreFocus,
@@ -631,13 +643,31 @@ function VaultPanelContent({
   };
   const noScopeAccess =
     entries.error instanceof Error && /acesso.*não permitido/i.test(entries.error.message);
+  const toolbar = (
+    <FilterBar
+      title={title}
+      setTitle={(next) => {
+        setTitle(next);
+        setPage(1);
+      }}
+      filters={filters}
+      setFilters={(next) => {
+        setFilters(next);
+        setPage(1);
+      }}
+      scope={effectiveScope}
+      queryScope={queryScope}
+      canUseEquipment={permissions.equipment}
+      clear={clearFilters}
+    />
+  );
 
   return (
     <section
       ref={section}
       tabIndex={-1}
       aria-labelledby={id}
-      className="grid min-w-0 gap-4 outline-none [&_h1]:text-3xl [&_h1]:leading-9 [&_h1]:font-bold [&_h1]:tracking-tight"
+      className="grid min-w-0 gap-4 outline-none"
     >
       {standalone ? (
         <PageHeader
@@ -663,175 +693,113 @@ function VaultPanelContent({
       )}
       {showAudit ? (
         <VaultAudit
+          listKey={`${listKey}-audit`}
           queryScope={queryScope}
           companyId={effectiveScope.companyId}
           canViewEquipment={permissions.equipment}
           canViewTickets={permissions.tickets}
         />
       ) : (
-        <>
-          <FilterBar
-            title={title}
-            setTitle={(next) => {
-              setTitle(next);
-              setPage(1);
-            }}
-            filters={filters}
-            setFilters={(next) => {
-              setFilters(next);
-              setPage(1);
-            }}
-            scope={effectiveScope}
-            queryScope={queryScope}
-            canUseEquipment={permissions.equipment}
-            clear={clearFilters}
-          />
+        <Card className="min-w-0 p-3">
           {entries.isPending ? (
             <LoadingState label="Carregando credenciais…" />
           ) : entries.isError ? (
-            noScopeAccess ? (
-              <EmptyState
-                title="Sem acesso a este contexto"
-                description="Solicite acesso ao cliente, ao equipamento ou ao ticket associado."
-              />
-            ) : (
-              <ErrorState
-                title="Não foi possível consultar as credenciais"
-                description="Tente carregar a listagem novamente."
-                action={{ label: "Tentar novamente", onClick: () => void entries.refetch() }}
-              />
-            )
+            <div className="grid gap-3">
+              {toolbar}
+              {noScopeAccess ? (
+                <EmptyState
+                  title="Sem acesso a este contexto"
+                  description="Solicite acesso ao cliente, ao equipamento ou ao ticket associado."
+                />
+              ) : (
+                <ErrorState
+                  title="Não foi possível consultar as credenciais"
+                  description="Tente carregar a listagem novamente."
+                  action={{ label: "Tentar novamente", onClick: () => void entries.refetch() }}
+                />
+              )}
+            </div>
           ) : (
             displayed && (
               <>
-                {(entries.isFetching || searchPending) && (
-                  <p role="status" className="text-xs text-muted-foreground">
+                {listBusy && displayed.items.length > 0 && (
+                  <p role="status" className="mb-2 text-xs text-muted-foreground">
                     Atualizando credenciais…
                   </p>
                 )}
-                {displayed.items.length ? (
-                  <>
-                    <div className="md:hidden">
-                      <PaginationControls
-                        page={displayed.page}
-                        pageSize={displayed.pageSize}
-                        pageCount={Math.max(1, Math.ceil(displayed.total / displayed.pageSize))}
-                        total={displayed.total}
-                        onPageChange={setPage}
-                        busy={entries.isFetching || searchPending}
-                      />
-                      <ul className="mt-2 grid gap-2" aria-label="Credenciais">
-                        {displayed.items.map((entry) => (
-                          <li
-                            key={entry.id}
-                            className="grid gap-2 rounded-lg border bg-card p-3 text-card-foreground"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <h3 className="break-words text-sm font-semibold tracking-tight">
-                                  {entry.title}
-                                </h3>
-                                <p className="break-words text-xs text-muted-foreground">
-                                  {[
-                                    vaultCategories[entry.category],
-                                    !scope.companyId && entry.company_name,
-                                    !scope.equipmentId && entry.equipment_name,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </p>
-                              </div>
-                              <EntryActions
-                                entry={entry}
-                                permissions={permissions}
-                                mobile
-                                onOpen={openEntry}
-                                open={!!modal}
-                              />
-                            </div>
-                            <Expiry date={entry.expires_at} />
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div className="hidden md:block">
-                      <ConfigurableTable
-                        listKey={listKey}
-                        columns={entryColumns(effectiveScope, permissions.equipment)}
-                        defaultColumns={[
-                          "title",
-                          "category",
-                          "company_id",
-                          "equipment_id",
-                          "expires_at",
-                        ]
-                          .filter((key) => key !== "company_id" || !effectiveScope.companyId)
-                          .filter(
-                            (key) =>
-                              key !== "equipment_id" ||
-                              (!scope.equipmentId && permissions.equipment),
-                          )}
-                        rows={displayed.items}
-                        rowKey={(entry) => entry.id}
-                        rowActions={(entry) => (
-                          <EntryActions
-                            entry={entry}
-                            permissions={permissions}
-                            onOpen={openEntry}
-                            open={!!modal}
-                          />
-                        )}
-                        remote={{
-                          page: displayed.page,
-                          pageSize: displayed.pageSize,
-                          requestedPageSize: pageSize,
-                          total: displayed.total,
-                          sort,
-                          busy: entries.isFetching || searchPending,
-                          onPageChange: setPage,
-                          onPageSizeChange: (size) => {
-                            setPageSize(size);
-                            setPage(1);
-                          },
-                          onSortChange: (next) => {
-                            setSort(next);
-                            setPage(1);
-                          },
-                        }}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  !entries.isFetching &&
-                  !searchPending && (
-                    <EmptyState
-                      title={
-                        filtersActive
-                          ? "Nenhuma credencial corresponde aos filtros"
-                          : "Nenhuma credencial cadastrada"
-                      }
-                      description={
-                        filtersActive
-                          ? "Ajuste a busca ou limpe os filtros para consultar outras credenciais."
-                          : "As credenciais cadastradas para este contexto aparecerão aqui."
-                      }
-                      action={
-                        filtersActive
-                          ? { label: "Limpar filtros", onClick: clearFilters }
-                          : canCreate
-                            ? {
-                                label: "Cadastrar primeira credencial",
-                                onClick: () => openCreate(),
-                              }
-                            : undefined
-                      }
+                <ConfigurableTable
+                  listKey={listKey}
+                  tableLabel="Credenciais"
+                  toolbar={toolbar}
+                  toolbarClassName="basis-full lg:basis-56"
+                  columns={entryColumns(effectiveScope, permissions.equipment)}
+                  defaultColumns={["title", "category", "company_id", "equipment_id", "expires_at"]
+                    .filter((key) => key !== "company_id" || !effectiveScope.companyId)
+                    .filter(
+                      (key) =>
+                        key !== "equipment_id" || (!scope.equipmentId && permissions.equipment),
+                    )}
+                  rows={displayed.items}
+                  rowKey={(entry) => entry.id}
+                  rowActions={(entry) => (
+                    <EntryActions
+                      entry={entry}
+                      permissions={permissions}
+                      mobile={mobile}
+                      onOpen={openEntry}
+                      open={!!modal}
                     />
-                  )
-                )}
+                  )}
+                  emptyState={
+                    listBusy ? (
+                      <LoadingState label="Atualizando credenciais…" />
+                    ) : (
+                      <EmptyState
+                        title={
+                          filtersActive
+                            ? "Nenhuma credencial corresponde aos filtros"
+                            : "Nenhuma credencial cadastrada"
+                        }
+                        description={
+                          filtersActive
+                            ? "Ajuste a busca ou limpe os filtros para consultar outras credenciais."
+                            : "As credenciais cadastradas para este contexto aparecerão aqui."
+                        }
+                        action={
+                          filtersActive
+                            ? { label: "Limpar filtros", onClick: clearFilters }
+                            : canCreate && !modal
+                              ? {
+                                  label: "Cadastrar primeira credencial",
+                                  onClick: () => openCreate(),
+                                }
+                              : undefined
+                        }
+                      />
+                    )
+                  }
+                  remote={{
+                    page: displayed.page,
+                    pageSize: displayed.pageSize,
+                    requestedPageSize: pageSize,
+                    total: displayed.total,
+                    sort,
+                    busy: listBusy,
+                    onPageChange: setPage,
+                    onPageSizeChange: (size) => {
+                      setPageSize(size);
+                      setPage(1);
+                    },
+                    onSortChange: (next) => {
+                      setSort(next);
+                      setPage(1);
+                    },
+                  }}
+                />
               </>
             )
           )}
-        </>
+        </Card>
       )}
       {modal?.kind === "access" && (
         <VaultAccessDialog

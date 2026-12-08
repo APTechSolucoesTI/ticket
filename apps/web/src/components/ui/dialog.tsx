@@ -56,6 +56,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   windowControls?: boolean;
   showCloseButton?: boolean;
+  onBeforeMinimize?: () => boolean;
 };
 
 const DialogContent = React.forwardRef<
@@ -68,6 +69,7 @@ const DialogContent = React.forwardRef<
       children,
       windowControls = true,
       showCloseButton = true,
+      onBeforeMinimize,
       style,
       onOpenAutoFocus,
       onCloseAutoFocus,
@@ -77,7 +79,7 @@ const DialogContent = React.forwardRef<
     ref,
   ) => {
     const contentRef = React.useRef<HTMLDivElement | null>(null);
-    const state = useDialogWindow(contentRef);
+    const state = useDialogWindow(contentRef, onBeforeMinimize);
     const { open } = React.useContext(DialogStateContext);
     const resources = useDialogResources(open, state.minimizedRef);
     const assignRef = React.useCallback(
