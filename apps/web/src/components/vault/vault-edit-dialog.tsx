@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { KeyRound } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { backendClient } from "@/lib/backend-client";
 import { cn } from "@/lib/utils";
@@ -24,7 +31,6 @@ import {
   VaultOptionSelect,
   vaultButtonClass,
   vaultInputClass,
-  vaultSelectClass,
 } from "./vault-controls";
 import {
   generateVaultPassword,
@@ -484,17 +490,29 @@ export function VaultEditDialog({
             />
             <div className="grid content-start gap-2 lg:col-span-2">
               <Label htmlFor={`${id}-category`}>Categoria</Label>
-              <select
-                id={`${id}-category`}
-                className={vaultSelectClass}
-                {...form.register("category")}
-              >
-                {Object.entries(vaultCategories).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <Controller
+                control={form.control}
+                name="category"
+                render={({ field }) => (
+                  <Select value={field.value} onValueChange={field.onChange} disabled={action.busy}>
+                    <SelectTrigger
+                      id={`${id}-category`}
+                      ref={field.ref}
+                      onBlur={field.onBlur}
+                      className={vaultInputClass}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent aria-label="Selecionar categoria">
+                      {Object.entries(vaultCategories).map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
             </div>
             <VaultEntryText
               label="Endereço"
