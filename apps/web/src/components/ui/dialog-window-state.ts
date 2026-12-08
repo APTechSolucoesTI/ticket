@@ -55,7 +55,10 @@ function clampPosition(point: Point, element: HTMLElement): Point {
   };
 }
 
-export function useDialogWindow(contentRef: React.RefObject<HTMLDivElement | null>) {
+export function useDialogWindow(
+  contentRef: React.RefObject<HTMLDivElement | null>,
+  onBeforeMinimize?: () => boolean,
+) {
   const { open, requestOpen } = React.useContext(DialogStateContext);
   const id = React.useId();
   const [title, setTitle] = React.useState("Cadastro");
@@ -205,7 +208,9 @@ export function useDialogWindow(contentRef: React.RefObject<HTMLDivElement | nul
     style,
     headerEvents,
     toggleMaximized,
-    minimize: () => setMinimized(true),
+    minimize: () => {
+      if (onBeforeMinimize?.() !== false) setMinimized(true);
+    },
     close: () => requestOpen(false),
     rememberFocus(event: React.FocusEvent<HTMLDivElement>) {
       if (

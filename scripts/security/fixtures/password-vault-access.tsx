@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { DialogWindowDock } from "@/components/ui/dialog";
 import { VaultAccessDialog } from "@/components/vault/vault-access-dialog";
 import { VaultEditDialog } from "@/components/vault/vault-edit-dialog";
 import type { VaultEntry } from "@/components/vault/vault-model";
@@ -103,5 +104,6 @@ function Fixture() {
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
     <Fixture />
+    <DialogWindowDock />
   </QueryClientProvider>,
 );

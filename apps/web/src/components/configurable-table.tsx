@@ -23,6 +23,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ColumnSettingsDialog } from "@/components/column-settings-dialog";
 import { useColumnPreferences, type ColumnDef } from "@/hooks/use-column-preferences";
 import { normalizeTablePreferences } from "@/lib/table-preferences";
+import { cn } from "@/lib/utils";
 
 export type ListColumn<T> = ColumnDef & {
   className?: string;
@@ -41,7 +42,10 @@ type Props<T> = {
   rowKey: (row: T) => string;
   rowClassName?: (row: T) => string | undefined;
   rowActions?: (row: T) => ReactNode;
+  tableLabel?: string;
   toolbar?: ReactNode;
+  toolbarClassName?: string;
+  emptyState?: ReactNode;
   remote?: RemoteTableState;
 };
 
@@ -140,7 +144,10 @@ export function ConfigurableTable<T>({
   rowKey,
   rowClassName,
   rowActions,
+  tableLabel,
   toolbar,
+  toolbarClassName,
+  emptyState,
   remote,
 }: Props<T>) {
   const [open, setOpen] = useState(false);
@@ -235,7 +242,7 @@ export function ConfigurableTable<T>({
           busy={remote?.busy}
         />
         {toolbar ? (
-          <div className="min-w-0 flex-1 lg:px-4">{toolbar}</div>
+          <div className={cn("min-w-0 flex-1 lg:px-4", toolbarClassName)}>{toolbar}</div>
         ) : (
           <div className="flex-1" />
         )}
@@ -257,7 +264,10 @@ export function ConfigurableTable<T>({
           </Button>
         </div>
       </div>
-      <Table containerClassName="max-h-[calc(100dvh-16rem)] rounded-md border">
+      <Table
+        aria-label={tableLabel}
+        containerClassName="max-h-[calc(100dvh-16rem)] rounded-md border"
+      >
         <TableHeader>
           <TableRow>
             {rowActions && (
@@ -377,7 +387,7 @@ export function ConfigurableTable<T>({
                 colSpan={visibleOrder.length + (rowActions ? 1 : 0)}
                 className="h-24 text-center text-muted-foreground"
               >
-                Nenhum registro corresponde aos filtros informados.
+                {emptyState ?? "Nenhum registro corresponde aos filtros informados."}
               </TableCell>
             </TableRow>
           )}
