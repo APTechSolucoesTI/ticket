@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { ConfigurableTable, type ListColumn } from "@/components/configurable-table";
 import { ErrorState, LoadingState } from "@/components/data-state";
+import { VaultPanel } from "@/components/vault/vault-panel";
 import {
   Dialog,
   DialogContent,
@@ -46,6 +47,8 @@ import {
   unmask,
 } from "@/lib/masks";
 import { ReadOnlyNotice, ReadOnlyProvider, useModulePermissions } from "@/lib/permission-ui";
+import { canViewPasswordVault } from "@/lib/permission-catalog";
+import { usePermissions } from "@/lib/use-permissions";
 import { getUserFacingError, getValidationErrorMessage } from "@/lib/user-facing-error";
 import {
   cnaeSchema,
@@ -185,8 +188,6 @@ function CustomersPage() {
       qc.invalidateQueries({ queryKey: ["companies"] });
       setToDelete(null);
     },
-    onError: (e: Error) =>
-      toast.error(getUserFacingError(e, "Não foi possível remover o cliente.")),
   });
 
   return (
@@ -341,7 +342,12 @@ function CustomersPage() {
                   {access.edit ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
                 {access.delete && (
-                  <Button variant="ghost" size="icon" onClick={() => setToDelete(c)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remover cliente ${c.name}`}
+                    onClick={() => setToDelete(c)}
+                  >
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 )}
@@ -363,7 +369,14 @@ function CustomersPage() {
       />
 
       {access.delete && (
-        <AlertDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+        <AlertDialog
+          open={!!toDelete}
+          onOpenChange={(o) => {
+            if (o || del.isPending) return;
+            del.reset();
+            setToDelete(null);
+          }}
+        >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Remover cliente?</AlertDialogTitle>
@@ -372,10 +385,21 @@ function CustomersPage() {
                 vinculados.
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {del.error && (
+              <p className="text-sm text-destructive" role="alert">
+                {getUserFacingError(del.error, "Não foi possível remover o cliente.")}
+              </p>
+            )}
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancelar</AlertDialogCancel>
-              <AlertDialogAction onClick={() => toDelete && del.mutate(toDelete.id)}>
-                Remover
+              <AlertDialogCancel disabled={del.isPending}>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={del.isPending}
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (toDelete && !del.isPending) del.mutate(toDelete.id);
+                }}
+              >
+                {del.isPending ? "Removendo…" : "Remover"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -484,6 +508,8 @@ function CompanyDialog({
   readOnly: boolean;
 }) {
   const qc = useQueryClient();
+  const permissions = usePermissions();
+  const [tab, setTab] = useState("dados");
   const detail = useQuery({
     queryKey: ["companies", "detail", editingId],
     enabled: open && Boolean(editingId),
@@ -502,6 +528,8 @@ function CompanyDialog({
   });
   const editing = detail.data;
   const waitingForDetails = Boolean(editingId && !editing);
+  const canViewVault = open && Boolean(editing) && canViewPasswordVault(permissions.has);
+  const activeTab = tab === "cofre" && !canViewVault ? "dados" : tab;
   const initializedFor = useRef<string | null>(null);
   const [form, setForm] = useState({
     name: "",
@@ -526,6 +554,7 @@ function CompanyDialog({
   useEffect(() => {
     if (!open) {
       initializedFor.current = null;
+      setTab("dados");
       return;
     }
     const target = editingId ?? "new";
@@ -597,46 +626,52 @@ function CompanyDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <ReadOnlyProvider readOnly={readOnly}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-5xl">
-          <DialogHeader>
-            <DialogTitle>
-              {readOnly ? "Visualizar cliente" : editingId ? "Editar cliente" : "Novo cliente"}
-            </DialogTitle>
-          </DialogHeader>
-          <ReadOnlyNotice show={readOnly} />
-          {waitingForDetails &&
-            (detail.isError ? (
-              <ErrorState
-                title="Cadastro indisponível"
-                description="Não foi possível carregar os dados do cliente."
-                action={{ label: "Tentar novamente", onClick: () => void detail.refetch() }}
-              />
-            ) : (
-              <LoadingState label="Carregando cadastro…" />
-            ))}
-          <form
-            hidden={waitingForDetails}
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (readOnly || waitingForDetails || save.isPending) return;
-              const r = schema.safeParse(form);
-              if (!r.success) {
-                toast.error(getValidationErrorMessage(r.error));
-                return;
-              }
-              save.mutate(r.data);
-            }}
-          >
-            <Tabs defaultValue="dados" className="w-full">
-              <TabsList className="grid w-full grid-cols-3">
-                <TabsTrigger value="dados">Dados</TabsTrigger>
-                <TabsTrigger value="endereco">Endereço</TabsTrigger>
-                <TabsTrigger value="atividades">
-                  Atividades{form.cnaes.length ? ` (${form.cnaes.length})` : ""}
-                </TabsTrigger>
-              </TabsList>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>
+            {readOnly ? "Visualizar cliente" : editingId ? "Editar cliente" : "Novo cliente"}
+          </DialogTitle>
+        </DialogHeader>
+        {waitingForDetails &&
+          (detail.isError ? (
+            <ErrorState
+              title="Cadastro indisponível"
+              description="Não foi possível carregar os dados do cliente."
+              action={{ label: "Tentar novamente", onClick: () => void detail.refetch() }}
+            />
+          ) : (
+            <LoadingState label="Carregando cadastro…" />
+          ))}
+        <Tabs value={activeTab} onValueChange={setTab} className="w-full min-w-0">
+          {!waitingForDetails && (
+            <TabsList
+              aria-label="Ficha do cliente"
+              className="flex h-auto w-full flex-wrap justify-start [&>button]:min-h-11 sm:[&>button]:min-h-8"
+            >
+              <TabsTrigger value="dados">Dados</TabsTrigger>
+              <TabsTrigger value="endereco">Endereço</TabsTrigger>
+              <TabsTrigger value="atividades">
+                Atividades{form.cnaes.length ? ` (${form.cnaes.length})` : ""}
+              </TabsTrigger>
+              {canViewVault && <TabsTrigger value="cofre">Cofre de Senhas</TabsTrigger>}
+            </TabsList>
+          )}
+          <ReadOnlyProvider readOnly={readOnly}>
+            <form
+              hidden={waitingForDetails || activeTab === "cofre"}
+              className="mt-4 space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (readOnly || waitingForDetails || save.isPending) return;
+                const r = schema.safeParse(form);
+                if (!r.success) {
+                  toast.error(getValidationErrorMessage(r.error));
+                  return;
+                }
+                save.mutate(r.data);
+              }}
+            >
+              <ReadOnlyNotice show={readOnly} />
               <TabsContent
                 value="dados"
                 className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
@@ -901,20 +936,25 @@ function CompanyDialog({
                   </div>
                 )}
               </TabsContent>
-            </Tabs>
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                {readOnly ? "Fechar" : "Cancelar"}
-              </Button>
-              {!readOnly && (
-                <Button type="submit" disabled={save.isPending}>
-                  {save.isPending ? "Salvando…" : "Salvar"}
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                  {readOnly ? "Fechar" : "Cancelar"}
                 </Button>
-              )}
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </ReadOnlyProvider>
+                {!readOnly && (
+                  <Button type="submit" disabled={save.isPending}>
+                    {save.isPending ? "Salvando…" : "Salvar"}
+                  </Button>
+                )}
+              </DialogFooter>
+            </form>
+          </ReadOnlyProvider>
+          {canViewVault && editing && (
+            <TabsContent value="cofre" className="mt-4">
+              <VaultPanel key={editing.id} companyId={editing.id} />
+            </TabsContent>
+          )}
+        </Tabs>
+      </DialogContent>
     </Dialog>
   );
 }

@@ -16,6 +16,12 @@ export const MODULE_ORDER: readonly ModuleMeta[] = [
   { key: "fila_email", label: "Fila E-mail", actions: ["view", "create", "edit", "delete"] },
   { key: "clientes", label: "Clientes", actions: ["view", "create", "edit", "delete"] },
   {
+    key: "cofre_senhas",
+    label: "Cofre de Senhas",
+    actions: ["view", "create", "edit", "reveal", "delete", "audit"],
+    parent: "clientes",
+  },
+  {
     key: "fornecedores",
     label: "Fornecedores",
     actions: ["view", "create", "edit", "delete"],
@@ -180,6 +186,8 @@ export const ACTION_LABELS: Record<string, string> = {
   create: "Cria",
   edit: "Edita",
   delete: "Exclui",
+  reveal: "Revela e copia",
+  audit: "Consulta auditoria",
   sensitive: "Dados sensíveis",
   payroll: "Folha e financeiro",
 };
@@ -192,6 +200,7 @@ export const ROUTE_MODULE_MAP: readonly { prefix: string; module: string }[] = [
   { prefix: "/whatsapp-pending", module: "fila_whatsapp" },
   { prefix: "/email-pending", module: "fila_email" },
   { prefix: "/customers", module: "clientes" },
+  { prefix: "/password-vault", module: "cofre_senhas" },
   { prefix: "/suppliers", module: "fornecedores" },
   { prefix: "/employees", module: "funcionarios" },
   { prefix: "/contacts", module: "contatos" },
@@ -242,4 +251,16 @@ export function isModuleLocked(key: string, hasView: (module: string) => boolean
   if (!meta) return false;
   if (meta.parent && !hasView(meta.parent)) return true;
   return false;
+}
+
+export function canViewPasswordVault(
+  has: (module: string, action: string) => boolean,
+  context: { companyId?: string; equipmentId?: string; ticketId?: string } = {},
+): boolean {
+  return (
+    has("cofre_senhas", "view") &&
+    !isModuleLocked("cofre_senhas", (module) => has(module, "view")) &&
+    (!context.equipmentId || has("equipamentos", "view")) &&
+    (!context.ticketId || has("tickets", "view"))
+  );
 }

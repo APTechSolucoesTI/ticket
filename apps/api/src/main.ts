@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { RedisIoAdapter } from './channels/chat/redis-io.adapter';
 import type { Env } from './config/env.validation';
 import { startApplication } from './runtime/application-lifecycle';
+import { vaultHttp } from './vault/vault-http';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -35,6 +36,7 @@ async function bootstrap() {
       next();
     },
   );
+  app.use('/vault', vaultHttp);
 
   const redisIoAdapter = new RedisIoAdapter(app);
 

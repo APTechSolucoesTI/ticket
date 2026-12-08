@@ -12,6 +12,7 @@ import {
   CircleDollarSign,
   Headset,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   Landmark,
   Mail,
@@ -97,6 +98,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: "/suppliers", label: "Fornecedores", icon: Truck, module: "fornecedores" },
       { to: "/employees", label: "Funcionários", icon: UserRoundCog, module: "funcionarios" },
       { to: "/equipments", label: "Equipamentos", icon: Monitor, module: "equipamentos" },
+      { to: "/password-vault", label: "Cofre de Senhas", icon: KeyRound, module: "cofre_senhas" },
       {
         to: "/contracts",
         label: "Contratos",

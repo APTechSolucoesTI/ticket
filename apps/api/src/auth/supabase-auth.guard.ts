@@ -22,6 +22,7 @@ export interface AuthContext {
   userId: string;
   email: string;
   tenantId: string;
+  sessionVersion: number;
   name: string;
   roles: string[];
   /** Bloco 2 - permissões efetivas (módulo×ação) já resolvidas pro usuário. */
@@ -126,6 +127,7 @@ export class SupabaseAuthGuard implements CanActivate {
       userId: claims.sub,
       email: claims.email,
       tenantId: profile.tenant_id,
+      sessionVersion: claims.sessionVersion,
       name: profile.name,
       roles: (roleRows ?? []).map((r) => r.role_id),
       permissions,

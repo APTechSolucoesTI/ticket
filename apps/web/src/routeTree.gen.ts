@@ -23,6 +23,7 @@ import { Route as AuthenticatedEmailPendingRouteImport } from './routes/_authent
 import { Route as AuthenticatedEmployeesRouteImport } from './routes/_authenticated/employees'
 import { Route as AuthenticatedEquipmentsRouteImport } from './routes/_authenticated/equipments'
 import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
+import { Route as AuthenticatedPasswordVaultRouteImport } from './routes/_authenticated/password-vault'
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated/profile'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
@@ -152,6 +153,12 @@ const AuthenticatedFinanceRoute = AuthenticatedFinanceRouteImport.update({
   path: '/finance',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedPasswordVaultRoute =
+  AuthenticatedPasswordVaultRouteImport.update({
+    id: '/password-vault',
+    path: '/password-vault',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedProfileRoute = AuthenticatedProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -493,6 +500,7 @@ export interface FileRoutesByFullPath {
   '/employees': typeof AuthenticatedEmployeesRoute
   '/equipments': typeof AuthenticatedEquipmentsRoute
   '/finance': typeof AuthenticatedFinanceRouteWithChildren
+  '/password-vault': typeof AuthenticatedPasswordVaultRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/settings': typeof AuthenticatedSettingsRouteWithChildren
@@ -563,6 +571,7 @@ export interface FileRoutesByTo {
   '/email-pending': typeof AuthenticatedEmailPendingRoute
   '/employees': typeof AuthenticatedEmployeesRoute
   '/equipments': typeof AuthenticatedEquipmentsRoute
+  '/password-vault': typeof AuthenticatedPasswordVaultRoute
   '/profile': typeof AuthenticatedProfileRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/supplier-contracts': typeof AuthenticatedSupplierContractsRoute
@@ -637,6 +646,7 @@ export interface FileRoutesById {
   '/_authenticated/employees': typeof AuthenticatedEmployeesRoute
   '/_authenticated/equipments': typeof AuthenticatedEquipmentsRoute
   '/_authenticated/finance': typeof AuthenticatedFinanceRouteWithChildren
+  '/_authenticated/password-vault': typeof AuthenticatedPasswordVaultRoute
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRouteWithChildren
@@ -712,6 +722,7 @@ export interface FileRouteTypes {
     | '/employees'
     | '/equipments'
     | '/finance'
+    | '/password-vault'
     | '/profile'
     | '/reports'
     | '/settings'
@@ -782,6 +793,7 @@ export interface FileRouteTypes {
     | '/email-pending'
     | '/employees'
     | '/equipments'
+    | '/password-vault'
     | '/profile'
     | '/reports'
     | '/supplier-contracts'
@@ -855,6 +867,7 @@ export interface FileRouteTypes {
     | '/_authenticated/employees'
     | '/_authenticated/equipments'
     | '/_authenticated/finance'
+    | '/_authenticated/password-vault'
     | '/_authenticated/profile'
     | '/_authenticated/reports'
     | '/_authenticated/settings'
@@ -1036,6 +1049,13 @@ declare module '@tanstack/react-router' {
       path: '/finance'
       fullPath: '/finance'
       preLoaderRoute: typeof AuthenticatedFinanceRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/password-vault': {
+      id: '/_authenticated/password-vault'
+      path: '/password-vault'
+      fullPath: '/password-vault'
+      preLoaderRoute: typeof AuthenticatedPasswordVaultRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/profile': {
@@ -1555,6 +1575,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedEmployeesRoute: typeof AuthenticatedEmployeesRoute
   AuthenticatedEquipmentsRoute: typeof AuthenticatedEquipmentsRoute
   AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRouteWithChildren
+  AuthenticatedPasswordVaultRoute: typeof AuthenticatedPasswordVaultRoute
   AuthenticatedProfileRoute: typeof AuthenticatedProfileRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRouteWithChildren
@@ -1574,6 +1595,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedEmployeesRoute: AuthenticatedEmployeesRoute,
   AuthenticatedEquipmentsRoute: AuthenticatedEquipmentsRoute,
   AuthenticatedFinanceRoute: AuthenticatedFinanceRouteWithChildren,
+  AuthenticatedPasswordVaultRoute: AuthenticatedPasswordVaultRoute,
   AuthenticatedProfileRoute: AuthenticatedProfileRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRouteWithChildren,

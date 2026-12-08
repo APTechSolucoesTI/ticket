@@ -1,0 +1,34 @@
+# Operação do Cofre de Senhas
+
+## Implantação
+
+1. Valide a migração `20261207120000_password_vault.sql` e os testes do cofre em um banco de homologação. A migração cria as tabelas e o catálogo de permissões. Verifique com um Admin e com um usuário interno sem concessão, usando dados sintéticos.
+2. Gere uma chave aleatória de 32 bytes para este ambiente em um gerenciador de segredos. Configure `VAULT_ACTIVE_KEY_ID` e `VAULT_KEYS_JSON` somente na API. Use um identificador de até 48 caracteres com letras, números, hífen ou sublinhado. O JSON mapeia cada identificador para os 64 dígitos hexadecimais da chave. Por exemplo, `VAULT_ACTIVE_KEY_ID=chave-2026-12` e `VAULT_KEYS_JSON={"chave-2026-12":"<64 dígitos hexadecimais>"}` representam o formato. Guarde uma cópia protegida da chave antes de habilitar o uso.
+3. Confirme o acesso público exclusivamente pelo domínio HTTPS do APTicket. O proxy do web encaminha `/backend/vault` pela rede interna. Restrinja a porta da API à rede interna e confirme que regras de borda da API se limitam às integrações necessárias. Respeite `Cache-Control: private, no-store` e mantenha desabilitada a captura de corpos HTTP de requisição ou resposta em proxy, logs, rastreamento e monitoramento.
+4. Aplique a migração antes de subir a API e o web. Verifique a listagem, a confirmação de senha, a revelação e a cópia com uma credencial sintética. Confirme a indicação `private, no-store` na resposta, as entradas da auditoria e o escopo de cliente a partir de um ticket. Conceda aos técnicos as ações em **Configurações → Permissões e acessos**.
+
+A API continua servindo os demais módulos com a configuração do cofre ausente. As operações que exigem cifra ou decifra do cofre retornam indisponibilidade até que haja uma chave ativa válida. A função de confirmação usa a senha da conta interna do APTicket, com limite compartilhado por usuário no Redis. Contas sem senha cadastrada usam o fluxo de redefinição existente.
+
+No Docker, também é possível montar um volume privado apenas na API, em `/run/apticket-vault`. O processo lê o arquivo opcional `/run/apticket-vault/config.env` na inicialização. Use as mesmas variáveis dentro desse arquivo, em um volume persistente protegido, com permissões de leitura restritas ao processo da API. Variáveis já injetadas no ambiente têm precedência. Preserve a cópia protegida do arquivo em armazenamento independente.
+
+## Backup e recuperação
+
+- Faça backup do banco, incluindo `apticket.vault_entries` e `apticket.vault_audit`, de acordo com a retenção vigente. A criptografia da infraestrutura protege o backup completo, que inclui outros dados além dos envelopes do cofre.
+- Preserve o mapa de identificadores e as chaves em armazenamento secreto independente do backup do banco, com controle de acesso e registro de uso. Restaure as mesmas chaves e seus identificadores para o ponto de recuperação escolhido.
+- Teste a restauração de dados e chaves em ambiente isolado autorizado. Execute a verificação abaixo e use uma credencial sintética para confirmar o fluxo de acesso. A perda de uma chave sem cópia impede recuperar os envelopes dependentes dela.
+- Em caso de regressão, reverta a versão da aplicação e preserve o schema, a auditoria e as chaves. O rollback destrutivo em `supabase/rollbacks` é apropriado apenas para instalação sem registros ou eventos e bloqueia a execução com qualquer um deles presente.
+
+## Rotação de chaves
+
+1. Distribua a chave nova no objeto `VAULT_KEYS_JSON` de todas as réplicas da API, preservando as chaves anteriores e o identificador ativo atual. Confirme que todas as réplicas carregaram a nova configuração.
+2. Altere `VAULT_ACTIVE_KEY_ID` para o novo identificador. Aguarde todas as réplicas passarem a cifrar com a chave nova antes de iniciar a recifragem.
+3. Execute os comandos abaixo em uma instância administrativa da API com a mesma configuração secreta usada no ambiente. O comando `--check` percorre os envelopes, verifica a integridade e conta campos por identificador de chave. O comando `--apply` recifra os campos antigos em lotes, valida a versão de cada registro e grava o evento de rotação. A saída se limita a indicadores operacionais.
+
+   ```sh
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --check
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --apply
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --check
+   ```
+
+4. Se houver conflitos, repita a recifragem para os registros remanescentes. Em falha de integridade ou configuração, preserve as chaves e investigue com o ambiente isolado. Reiniciar o comando é seguro após corrigir a causa.
+5. Retire uma chave anterior da configuração ativa apenas quando a última verificação mostrar zero campos dependentes dela. Mantenha a cópia protegida durante toda a retenção dos backups que ainda a usam.

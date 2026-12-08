@@ -1,0 +1,373 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { AuthContext } from '../auth/supabase-auth.guard';
+import { VaultCryptography, type VaultField } from './vault-cryptography';
+import type {
+  AuditInput,
+  CreateInput,
+  EditInput,
+  EntryListInput,
+  OptionsInput,
+  ReadInput,
+  TransferInput,
+  VaultScope,
+  WriteInput,
+} from './vault-inputs';
+import { VaultReauthentication } from './vault-reauthentication';
+import {
+  VaultStore,
+  hasVaultAccess,
+  type DeniedReferences,
+  type VaultAttempt,
+  type VaultEntry,
+  type VaultPayload,
+} from './vault-store';
+
+const requiredAction: Record<VaultAttempt, string> = {
+  list: 'view',
+  detail: 'view',
+  options: 'view',
+  audit: 'audit',
+  create: 'create',
+  edit: 'edit',
+  detach: 'edit',
+  transfer: 'edit',
+  delete: 'delete',
+  reveal: 'reveal',
+  copy: 'reveal',
+};
+export const protectedFields: readonly VaultField[] = [
+  'login',
+  'secret',
+  'notes',
+];
+const metadataFields = {
+  equipmentId: 'equipment_id',
+  title: 'title',
+  category: 'category',
+  address: 'address',
+  port: 'port',
+  tags: 'tags',
+  expiresAt: 'expires_at',
+} as const;
+
+function metadata(input: EditInput | CreateInput): VaultPayload {
+  const result: VaultPayload = {};
+  for (const [key, column] of Object.entries(metadataFields)) {
+    const value = input[key as keyof typeof metadataFields];
+    if (value !== undefined) result[column] = value;
+  }
+  return result;
+}
+
+function denied() {
+  return new ForbiddenException('Acesso ao cofre não permitido.');
+}
+
+@Injectable()
+export class VaultService {
+  constructor(
+    private readonly store: VaultStore,
+    private readonly cryptography: VaultCryptography,
+    private readonly reauth: VaultReauthentication,
+  ) {}
+
+  private async authorized<T>(
+    auth: AuthContext,
+    attempt: VaultAttempt,
+    run: (references: DeniedReferences) => Promise<T>,
+  ): Promise<T> {
+    const references: DeniedReferences = {};
+    try {
+      if (
+        !hasVaultAccess(auth, 'clientes') ||
+        !hasVaultAccess(auth, 'cofre_senhas') ||
+        !hasVaultAccess(auth, 'cofre_senhas', requiredAction[attempt])
+      )
+        throw denied();
+      return await run(references);
+    } catch (error) {
+      if (
+        error instanceof HttpException &&
+        [403, 404, 429].includes(error.getStatus())
+      ) {
+        await this.store.deny(auth, attempt, references);
+      }
+      throw error;
+    }
+  }
+
+  private async scopedEntry(
+    auth: AuthContext,
+    id: string,
+    scope: VaultScope,
+    refs: DeniedReferences,
+    version?: number,
+  ) {
+    const entry = await this.store.getEntry(auth, id);
+    if (
+      (scope.companyId && entry.company_id !== scope.companyId) ||
+      (scope.equipmentId && entry.equipment_id !== scope.equipmentId)
+    )
+      throw denied();
+    // Resolve ticket after establishing the entry's authorized metadata scope.
+    refs.entry_id = entry.id;
+    refs.company_id = entry.company_id;
+    if (entry.equipment_id) refs.equipment_id = entry.equipment_id;
+    if (scope.ticketId) {
+      await this.store.resolveScope(auth, {
+        companyId: entry.company_id,
+        ticketId: scope.ticketId,
+      });
+      refs.ticket_id = scope.ticketId;
+    }
+    if (version !== undefined && entry.version !== version) {
+      throw new ConflictException(
+        'A credencial mudou. Atualize os dados e tente novamente.',
+      );
+    }
+    return entry;
+  }
+
+  private encryptedChanges(
+    auth: AuthContext,
+    companyId: string,
+    entryId: string,
+    input: CreateInput | EditInput,
+  ) {
+    const result: VaultPayload = {};
+    for (const field of protectedFields) {
+      const value = input[field];
+      if (value !== undefined) {
+        result[`${field}_ciphertext`] =
+          value === null
+            ? null
+            : this.cryptography.encrypt(value, {
+                tenantId: auth.tenantId,
+                companyId,
+                entryId,
+                field,
+              });
+      }
+    }
+    return result;
+  }
+
+  list(auth: AuthContext, input: EntryListInput) {
+    return this.authorized(auth, 'list', () => this.store.list(auth, input));
+  }
+
+  detail(auth: AuthContext, id: string, scope: VaultScope) {
+    return this.authorized(auth, 'detail', async (refs) => {
+      const entry = await this.scopedEntry(auth, id, scope, refs);
+      const [result] = await this.store.withNames(auth, [entry]);
+      return result;
+    });
+  }
+
+  options(auth: AuthContext, input: OptionsInput) {
+    return this.authorized(auth, 'options', () =>
+      this.store.options(auth, input),
+    );
+  }
+
+  audit(auth: AuthContext, input: AuditInput) {
+    return this.authorized(auth, 'audit', () => this.store.audit(auth, input));
+  }
+
+  create(auth: AuthContext, input: CreateInput) {
+    return this.authorized(auth, 'create', async (refs) => {
+      const { companyId, ticketId, equipmentId } = input;
+      await this.store.resolveScope(auth, {
+        companyId,
+        ticketId,
+        equipmentId: equipmentId ?? undefined,
+      });
+      refs.company_id = companyId;
+      if (equipmentId) refs.equipment_id = equipmentId;
+      if (ticketId) refs.ticket_id = ticketId;
+      await this.reauth.confirm(auth, input.currentPassword);
+      const id = input.requestId ?? randomUUID();
+      await this.store.apply(
+        auth,
+        'create',
+        id,
+        null,
+        {
+          ...metadata(input),
+          ...this.encryptedChanges(auth, companyId, id, input),
+          company_id: companyId,
+        },
+        ticketId,
+      );
+      return { id };
+    });
+  }
+
+  edit(auth: AuthContext, id: string, input: EditInput) {
+    return this.authorized(auth, 'edit', async (refs) => {
+      const entry = await this.scopedEntry(
+        auth,
+        id,
+        { ticketId: input.ticketId },
+        refs,
+        input.version,
+      );
+      if (input.equipmentId) {
+        await this.store.resolveScope(auth, {
+          companyId: entry.company_id,
+          equipmentId: input.equipmentId,
+        });
+      }
+      if (protectedFields.some((field) => input[field] !== undefined)) {
+        await this.reauth.confirm(auth, input.currentPassword);
+        const hasSecret =
+          input.secret === undefined ? entry.has_secret : input.secret !== null;
+        const hasNotes =
+          input.notes === undefined ? entry.has_notes : input.notes !== null;
+        if (!hasSecret && !hasNotes) {
+          throw new BadRequestException(
+            'Mantenha ao menos uma senha ou nota protegida.',
+          );
+        }
+      }
+      const patch = {
+        ...metadata(input),
+        ...this.encryptedChanges(auth, entry.company_id, id, input),
+      };
+      if (Object.keys(patch).length) {
+        await this.store.apply(
+          auth,
+          'edit',
+          id,
+          input.version,
+          patch,
+          input.ticketId,
+        );
+      }
+    });
+  }
+
+  write(
+    auth: AuthContext,
+    id: string,
+    input: WriteInput,
+    action: 'delete' | 'detach',
+  ) {
+    return this.authorized(auth, action, async (refs) => {
+      await this.scopedEntry(auth, id, input, refs, input.version);
+      await this.store.apply(
+        auth,
+        action,
+        id,
+        input.version,
+        {},
+        input.ticketId,
+      );
+    });
+  }
+
+  transfer(auth: AuthContext, id: string, input: TransferInput) {
+    return this.authorized(auth, 'transfer', async (refs) => {
+      const entry = await this.scopedEntry(
+        auth,
+        id,
+        { ticketId: input.ticketId },
+        refs,
+        input.version,
+      );
+      if (entry.company_id === input.companyId) {
+        throw new BadRequestException(
+          'Selecione outro cliente para a transferência.',
+        );
+      }
+      await this.store.resolveScope(auth, {
+        companyId: input.companyId,
+        equipmentId: input.equipmentId ?? undefined,
+      });
+      await this.reauth.confirm(auth, input.currentPassword);
+      const ciphertexts = await this.store.getCiphertexts(auth, entry);
+      const destination: VaultPayload = {
+        company_id: input.companyId,
+        equipment_id: input.equipmentId ?? null,
+      };
+      for (const field of protectedFields) {
+        const column = `${field}_ciphertext` as const;
+        const value = ciphertexts[column];
+        destination[column] =
+          value === null
+            ? null
+            : this.cryptography.encrypt(
+                this.decrypt(auth, entry, field, value),
+                {
+                  tenantId: auth.tenantId,
+                  companyId: input.companyId,
+                  entryId: id,
+                  field,
+                },
+              );
+      }
+      await this.store.apply(
+        auth,
+        'transfer',
+        id,
+        input.version,
+        destination,
+        input.ticketId,
+      );
+    });
+  }
+
+  disclose(
+    auth: AuthContext,
+    id: string,
+    input: ReadInput,
+    action: 'reveal' | 'copy',
+  ) {
+    return this.authorized(auth, action, async (refs) => {
+      const entry = await this.scopedEntry(
+        auth,
+        id,
+        input,
+        refs,
+        input.version,
+      );
+      await this.reauth.confirm(auth, input.currentPassword);
+      const ciphertexts = await this.store.getCiphertexts(auth, entry);
+      const envelope = ciphertexts[`${input.field}_ciphertext`];
+      if (!envelope)
+        throw new NotFoundException('Campo protegido não encontrado.');
+      const value = this.decrypt(auth, entry, input.field, envelope);
+      await this.store.apply(
+        auth,
+        action,
+        id,
+        input.version,
+        { field: input.field },
+        input.ticketId,
+      );
+      return { value };
+    });
+  }
+
+  private decrypt(
+    auth: AuthContext,
+    entry: VaultEntry,
+    field: VaultField,
+    value: string,
+  ) {
+    return this.cryptography.decrypt(value, {
+      tenantId: auth.tenantId,
+      companyId: entry.company_id,
+      entryId: entry.id,
+      field,
+    });
+  }
+}

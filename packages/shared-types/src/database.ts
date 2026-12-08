@@ -2747,6 +2747,138 @@ export type Database = {
           },
         ];
       };
+      vault_entries: {
+        Row: {
+          id: string;
+          tenant_id: string;
+          company_id: string;
+          equipment_id: string | null;
+          title: string;
+          category: string;
+          address: string | null;
+          port: number | null;
+          tags: string[];
+          expires_at: string | null;
+          login_ciphertext: string | null;
+          secret_ciphertext: string | null;
+          notes_ciphertext: string | null;
+          has_login: boolean;
+          has_secret: boolean;
+          has_notes: boolean;
+          created_by: string;
+          updated_by: string;
+          created_at: string;
+          updated_at: string;
+          version: number;
+        };
+        Insert: {
+          id?: string;
+          tenant_id: string;
+          company_id: string;
+          equipment_id?: string | null;
+          title: string;
+          category: string;
+          address?: string | null;
+          port?: number | null;
+          tags?: string[];
+          expires_at?: string | null;
+          login_ciphertext?: string | null;
+          secret_ciphertext?: string | null;
+          notes_ciphertext?: string | null;
+          has_login?: never;
+          has_secret?: never;
+          has_notes?: never;
+          created_by: string;
+          updated_by: string;
+          created_at?: string;
+          updated_at?: string;
+          version?: number;
+        };
+        Update: {
+          id?: string;
+          tenant_id?: string;
+          company_id?: string;
+          equipment_id?: string | null;
+          title?: string;
+          category?: string;
+          address?: string | null;
+          port?: number | null;
+          tags?: string[];
+          expires_at?: string | null;
+          login_ciphertext?: string | null;
+          secret_ciphertext?: string | null;
+          notes_ciphertext?: string | null;
+          has_login?: never;
+          has_secret?: never;
+          has_notes?: never;
+          created_by?: string;
+          updated_by?: string;
+          created_at?: string;
+          updated_at?: string;
+          version?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "vault_entries_company_fk";
+            columns: ["company_id", "tenant_id"];
+            isOneToOne: false;
+            referencedRelation: "companies";
+            referencedColumns: ["id", "tenant_id"];
+          },
+          {
+            foreignKeyName: "vault_entries_equipment_fk";
+            columns: ["equipment_id", "tenant_id", "company_id"];
+            isOneToOne: false;
+            referencedRelation: "equipments";
+            referencedColumns: ["id", "tenant_id", "company_id"];
+          },
+        ];
+      };
+      vault_audit: {
+        Row: {
+          id: string;
+          tenant_id: string;
+          actor_id: string | null;
+          entry_id: string | null;
+          company_id: string | null;
+          destination_company_id: string | null;
+          equipment_id: string | null;
+          ticket_id: string | null;
+          action: string;
+          attempted_action: string | null;
+          changed_fields: string[];
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          tenant_id: string;
+          actor_id?: string | null;
+          entry_id?: string | null;
+          company_id?: string | null;
+          destination_company_id?: string | null;
+          equipment_id?: string | null;
+          ticket_id?: string | null;
+          action?: string;
+          attempted_action?: string | null;
+          changed_fields?: string[];
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          tenant_id?: string;
+          actor_id?: string | null;
+          entry_id?: string | null;
+          company_id?: string | null;
+          destination_company_id?: string | null;
+          equipment_id?: string | null;
+          ticket_id?: string | null;
+          action?: string;
+          attempted_action?: string | null;
+          changed_fields?: string[];
+          created_at?: string;
+        };
+        Relationships: [];
+      };
       whatsapp_pending_messages: {
         Row: {
           attachments: Json;
@@ -2806,6 +2938,19 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      vault_apply: {
+        Args: {
+          _tenant_id: string;
+          _actor_id: string | null;
+          _action: string;
+          _entry_id: string;
+          _expected_version: number | null;
+          _payload: Json;
+          _ticket_id: string | null;
+          _session_version: number | null;
+        };
+        Returns: undefined;
+      };
       list_ticket_inbox: {
         Args: {
           _page?: number;

@@ -58,7 +58,7 @@ function fixture(
     getClass: () => null,
     switchToHttp: () => ({ getRequest: () => request }),
   } as unknown as ExecutionContext;
-  return { guard, context, client, profile };
+  return { guard, context, client, profile, request };
 }
 
 describe('API session revocation', () => {
@@ -78,6 +78,7 @@ describe('API session revocation', () => {
     await expect(current.guard.canActivate(current.context)).resolves.toBe(
       true,
     );
+    expect(current.request).toHaveProperty('auth.sessionVersion', 1);
   });
   it.each(['inactive', 'tenant', 'database'])(
     'fails closed for %s',
