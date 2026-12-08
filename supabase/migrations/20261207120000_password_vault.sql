@@ -92,6 +92,12 @@ grant insert (tenant_id, actor_id, entry_id, company_id, destination_company_id,
 create policy vault_entries_server_read on apticket.vault_entries for select to service_role using (true);
 create policy vault_audit_server_read on apticket.vault_audit for select to service_role using (true);
 create policy vault_audit_server_deny on apticket.vault_audit for insert to service_role with check (action = 'denied');
+create policy apticket_session_required on apticket.vault_entries as restrictive for all to authenticated
+  using ((select apticket_auth_private.session_is_current()))
+  with check ((select apticket_auth_private.session_is_current()));
+create policy apticket_session_required on apticket.vault_audit as restrictive for all to authenticated
+  using ((select apticket_auth_private.session_is_current()))
+  with check ((select apticket_auth_private.session_is_current()));
 
 -- The service can append a minimal denial for an active actor. Optional IDs
 -- must still belong to resources the actor can see when the denial is written.
