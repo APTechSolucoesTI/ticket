@@ -14,6 +14,7 @@ import { FinanceModule } from './finance/finance.module';
 import { AutomationsModule } from './automations/automations.module';
 import { FilesModule } from './files/files.module';
 import { ReadinessService } from './health/readiness.service';
+import { VaultModule } from './vault/vault.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { ReadinessService } from './health/readiness.service';
     InterModule,
     FinanceModule,
     AutomationsModule,
+    VaultModule,
   ],
   controllers: [AppController],
   providers: [ReadinessService],

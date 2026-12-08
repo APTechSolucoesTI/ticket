@@ -1,0 +1,155 @@
+import { differenceInCalendarDays, parseISO } from "date-fns";
+
+export const vaultCategories = {
+  email: "E-mail",
+  site: "Site",
+  application: "Aplicativo",
+  server: "Servidor",
+  network: "Rede",
+  database: "Banco de dados",
+  api: "API",
+  other: "Outro",
+} as const;
+
+export const vaultExpiryLabels = {
+  expired: "Vencida",
+  soon: "Vence em até 30 dias",
+  valid: "Válida",
+  none: "Sem expiração",
+} as const;
+
+export const vaultFieldLabels = {
+  login: "Login",
+  secret: "Senha / segredo",
+  notes: "Notas",
+} as const;
+export type VaultField = keyof typeof vaultFieldLabels;
+export const vaultFields = Object.keys(vaultFieldLabels) as VaultField[];
+export const vaultCurrentPasswordMax = 4096;
+
+export type VaultScope = { companyId?: string; equipmentId?: string; ticketId?: string };
+export type VaultCategory = keyof typeof vaultCategories;
+export type VaultExpiry = keyof typeof vaultExpiryLabels;
+type ProtectedPresence = Record<`has_${VaultField}`, boolean>;
+
+export type VaultEntry = ProtectedPresence & {
+  id: string;
+  company_id: string;
+  company_name: string | null;
+  equipment_id: string | null;
+  equipment_name: string | null;
+  title: string;
+  category: VaultCategory;
+  address: string | null;
+  port: number | null;
+  tags: string[];
+  expires_at: string | null;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+  version: number;
+};
+
+export type VaultOption = { id: string; name: string };
+export type VaultOptions = { companies: VaultOption[]; equipments: VaultOption[] };
+export type VaultResult<T> = { items: T[]; total: number; page: number; pageSize: number };
+
+export type ProtectedDraft = Record<VaultField, string> & {
+  removals: Partial<Record<VaultField, boolean>>;
+};
+
+export function protectedUpdate(draft: ProtectedDraft, entry?: ProtectedPresence) {
+  const patch: Partial<Record<VaultField, string | null>> = {};
+  for (const field of vaultFields) {
+    if (draft.removals[field] && entry?.[`has_${field}`]) patch[field] = null;
+    else if (draft[field] !== "") patch[field] = draft[field];
+  }
+  const hasField = (field: VaultField) =>
+    patch[field] === undefined ? Boolean(entry?.[`has_${field}`]) : patch[field] !== null;
+  return { patch, valid: hasField("secret") || hasField("notes") };
+}
+
+export function buildVaultPath(
+  path: string,
+  parameters: Record<string, string | number | undefined>,
+) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(parameters)) {
+    const text = value?.toString().trim();
+    if (text) query.set(key, text);
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
+const civilDateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
+
+export function expiryStatus(value: string | null, now = new Date()): VaultExpiry {
+  if (!value) return "none";
+  const today = civilDateFormatter.format(now);
+  const remaining = differenceInCalendarDays(parseISO(value.slice(0, 10)), parseISO(today));
+  if (remaining < 0) return "expired";
+  return remaining <= 30 ? "soon" : "valid";
+}
+
+const characterSets = {
+  lower: "abcdefghijklmnopqrstuvwxyz",
+  upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  numbers: "0123456789",
+  symbols: "!@#$%^&*()-_=+[]{};:,.?",
+};
+
+export type VaultCharacterGroup = keyof typeof characterSets;
+export type VaultRandomSource = { getRandomValues(buffer: Uint8Array): Uint8Array };
+
+export function generateVaultPassword(
+  length: number,
+  groups: VaultCharacterGroup[],
+  random: VaultRandomSource = globalThis.crypto,
+) {
+  const sets = [...new Set(groups)].map((group) => characterSets[group]);
+  if (!Number.isInteger(length) || length < 8 || length > 128 || !sets.length) {
+    throw new RangeError("Selecione grupos de caracteres e um comprimento entre 8 e 128.");
+  }
+  const byte = new Uint8Array(1);
+  function index(size: number) {
+    const limit = 256 - (256 % size);
+    do random.getRandomValues(byte);
+    while (byte[0] >= limit);
+    return byte[0] % size;
+  }
+  const all = sets.join("");
+  let result: string[];
+  // Rejection leaves every password satisfying the selected groups equally likely.
+  do result = Array.from({ length }, () => all[index(all.length)]);
+  while (!sets.every((set) => result.some((character) => set.includes(character))));
+  return result.join("");
+}
+
+export function requestGuard() {
+  let generation = 0;
+  return {
+    start(readSession: () => string | null) {
+      const request = ++generation;
+      const session = readSession();
+      return () => session !== null && generation === request && readSession() === session;
+    },
+    invalidate() {
+      generation++;
+    },
+  };
+}
+
+export function vaultErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) {
+    if (/incorret|inválida.*senha|senha.*inválida|confirme a senha atual/i.test(error.message))
+      return "Confira a senha atual e tente novamente. Se ainda não cadastrou uma senha, use a redefinição da conta.";
+    if (/redefin|senha.*cadastr/i.test(error.message))
+      return "Redefina a senha da sua conta antes de continuar.";
+    if (/limite|muitas tentativas/i.test(error.message))
+      return "Limite de tentativas atingido. Aguarde antes de tentar novamente.";
+    if (/conflito|versão|atualizada por|credencial mudou/i.test(error.message))
+      return "A credencial mudou. Feche esta janela e abra o registro atualizado.";
+  }
+  return fallback;
+}

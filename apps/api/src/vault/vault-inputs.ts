@@ -1,0 +1,135 @@
+import { BadRequestException } from '@nestjs/common';
+import { z } from 'zod';
+
+export const vaultCategories = [
+  'email',
+  'site',
+  'application',
+  'server',
+  'network',
+  'database',
+  'api',
+  'other',
+] as const;
+
+export const identifier = z.uuid().transform((id) => id.toLowerCase());
+const text = (max: number) => z.string().trim().min(1).max(max);
+const finiteInteger = (min: number, max: number) =>
+  z
+    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().min(min).max(max));
+
+const paging = {
+  page: finiteInteger(1, 1000000).default(1),
+  pageSize: finiteInteger(10, 100)
+    .refine((size) => [10, 20, 30, 50, 100].includes(size))
+    .default(10),
+};
+const scope = {
+  companyId: identifier.optional(),
+  equipmentId: identifier.optional(),
+  ticketId: identifier.optional(),
+};
+const versioned = {
+  version: finiteInteger(1, 2147483647),
+  ticketId: scope.ticketId,
+};
+const currentPassword = z.string().min(1).max(4096);
+const protectedText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((value) => (value === '' ? undefined : value));
+const editable = {
+  equipmentId: identifier.nullable().optional(),
+  title: text(160),
+  category: z.enum(vaultCategories),
+  address: text(512).nullable().optional(),
+  port: z.number().int().min(1).max(65535).nullable().optional(),
+  tags: z.array(text(40)).max(20).optional(),
+  expiresAt: z.iso.date().nullable().optional(),
+  login: protectedText(2048),
+  secret: protectedText(2048),
+  notes: protectedText(12000),
+};
+
+export const createInput = z
+  .strictObject({
+    ...editable,
+    companyId: identifier,
+    requestId: identifier.optional(),
+    ticketId: scope.ticketId,
+    currentPassword,
+  })
+  .refine((value) => Boolean(value.secret || value.notes));
+
+export const editInput = z.strictObject({
+  ...z.object(editable).partial().shape,
+  ...versioned,
+  currentPassword: currentPassword.optional(),
+});
+
+export const writeInput = z.strictObject(versioned);
+export const transferInput = z.strictObject({
+  ...versioned,
+  companyId: identifier,
+  equipmentId: identifier.nullable().optional(),
+  currentPassword,
+});
+export const readInput = z.strictObject({
+  ...versioned,
+  currentPassword,
+  field: z.enum(['login', 'secret', 'notes']),
+});
+
+export const scopedInput = z.strictObject(scope);
+export const optionsInput = z.strictObject({
+  ...scope,
+  search: text(160).optional(),
+});
+export const entryListInput = z.strictObject({
+  ...scope,
+  ...paging,
+  title: text(160).optional(),
+  category: z.enum(vaultCategories).optional(),
+  tag: text(40).optional(),
+  expiry: z.enum(['expired', 'soon', 'valid', 'none']).optional(),
+  sort: z
+    .enum([
+      'title',
+      'category',
+      'company_id',
+      'equipment_id',
+      'expires_at',
+      'created_at',
+      'updated_at',
+    ])
+    .default('updated_at'),
+  direction: z.enum(['asc', 'desc']).default('desc'),
+});
+export const auditInput = z.strictObject({
+  ...paging,
+  companyId: scope.companyId,
+  entryId: identifier.optional(),
+});
+
+export function parseVault<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success)
+    throw new BadRequestException(
+      'Dados inválidos para esta operação do cofre.',
+    );
+  return parsed.data;
+}
+
+export type VaultScope = z.output<typeof scopedInput>;
+export type EntryListInput = z.output<typeof entryListInput>;
+export type OptionsInput = z.output<typeof optionsInput>;
+export type AuditInput = z.output<typeof auditInput>;
+export type CreateInput = z.output<typeof createInput>;
+export type EditInput = z.output<typeof editInput>;
+export type TransferInput = z.output<typeof transferInput>;
+export type ReadInput = z.output<typeof readInput>;
+export type WriteInput = z.output<typeof writeInput>;

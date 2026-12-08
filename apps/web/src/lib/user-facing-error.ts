@@ -179,6 +179,12 @@ export function getUserFacingError(
   }
 
   if (code === "23503" || /foreign key constraint/i.test(message)) {
+    if (code === "23503" && message.includes('"vault_entries_company_fk"')) {
+      return "Remova ou transfira as credenciais deste cliente no Cofre de Senhas antes de excluí-lo.";
+    }
+    if (code === "23503" && message.includes('"vault_entries_equipment_fk"')) {
+      return "Desvincule as credenciais deste equipamento no Cofre de Senhas antes de alterar o cliente ou excluir o equipamento.";
+    }
     return withReference(
       "Não foi possível concluir porque este cadastro possui vínculos ou um item selecionado não existe mais.",
       code || "23503",

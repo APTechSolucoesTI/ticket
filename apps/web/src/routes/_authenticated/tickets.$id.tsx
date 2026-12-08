@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   History,
+  KeyRound,
   Loader2,
   Paperclip,
   Pause,
@@ -48,6 +49,8 @@ import { useChatSocket } from "@/lib/chat-socket";
 import { useMessageAutoScroll } from "@/hooks/use-message-auto-scroll";
 import DOMPurify from "isomorphic-dompurify";
 import { useModulePermissions } from "@/lib/permission-ui";
+import { canViewPasswordVault } from "@/lib/permission-catalog";
+import { usePermissions } from "@/lib/use-permissions";
 import { EmptyState, ErrorState, LoadingState } from "@/components/data-state";
 import { backendClient } from "@/lib/backend-client";
 import { getUserFacingError } from "@/lib/user-facing-error";
@@ -114,6 +117,7 @@ function TicketDetailPage() {
   const { id } = Route.useParams();
   const qc = useQueryClient();
   const access = useModulePermissions("tickets");
+  const permissions = usePermissions();
   const chat = useChatSocket(id, () => {
     qc.invalidateQueries({ queryKey: ["messages", id] });
   });
@@ -929,7 +933,7 @@ function TicketDetailPage() {
       <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[1fr_360px]">
         {/* Timeline */}
         <div className="flex flex-col overflow-hidden border-r">
-          <div className="flex items-center gap-2 border-b px-4 py-2">
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
             <button
               onClick={handleBack}
               className="text-muted-foreground hover:text-foreground"
@@ -945,6 +949,18 @@ function TicketDetailPage() {
                 Somente leitura
               </span>
             )}
+            {ticket.company_id &&
+              canViewPasswordVault(permissions.has, { ticketId: ticket.id }) && (
+                <Button asChild variant="outline" size="sm" className="min-h-11 lg:min-h-8">
+                  <Link
+                    to="/password-vault"
+                    search={{ companyId: ticket.company_id, ticketId: ticket.id }}
+                  >
+                    <KeyRound className="size-4" aria-hidden="true" />
+                    Cofre do cliente
+                  </Link>
+                </Button>
+              )}
             {updateTicket.isPending && (
               <span
                 className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted-foreground"

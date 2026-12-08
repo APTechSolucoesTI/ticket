@@ -47,6 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -60,7 +61,10 @@ import {
 import { toast } from "sonner";
 import { EquipmentImportDialog } from "@/components/equipment-import-dialog";
 import { ConfigurableTable, type ListColumn } from "@/components/configurable-table";
+import { VaultPanel } from "@/components/vault/vault-panel";
+import { canViewPasswordVault } from "@/lib/permission-catalog";
 import { ReadOnlyNotice, ReadOnlyProvider, useModulePermissions } from "@/lib/permission-ui";
+import { usePermissions } from "@/lib/use-permissions";
 import { getUserFacingError, getValidationErrorMessage } from "@/lib/user-facing-error";
 
 export const Route = createFileRoute("/_authenticated/equipments")({
@@ -307,8 +311,6 @@ function EquipmentsPage() {
       qc.invalidateQueries({ queryKey: ["equipments"] });
       setToDelete(null);
     },
-    onError: (e: Error) =>
-      toast.error(getUserFacingError(e, "Não foi possível remover o equipamento.")),
   });
 
   return (
@@ -364,6 +366,7 @@ function EquipmentsPage() {
                 <Button
                   variant="ghost"
                   size="icon"
+                  aria-label={`${access.edit ? "Editar" : "Visualizar"} equipamento ${e.name}`}
                   onClick={() => {
                     setEditing(e);
                     setOpen(true);
@@ -372,7 +375,12 @@ function EquipmentsPage() {
                   {access.edit ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
                 {access.delete && (
-                  <Button variant="ghost" size="icon" onClick={() => setToDelete(e)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remover equipamento ${e.name}`}
+                    onClick={() => setToDelete(e)}
+                  >
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 )}
@@ -391,7 +399,14 @@ function EquipmentsPage() {
       {access.create && <EquipmentImportDialog open={importOpen} onOpenChange={setImportOpen} />}
 
       {access.delete && (
-        <AlertDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+        <AlertDialog
+          open={!!toDelete}
+          onOpenChange={(o) => {
+            if (o || del.isPending) return;
+            del.reset();
+            setToDelete(null);
+          }}
+        >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Remover equipamento?</AlertDialogTitle>
@@ -400,10 +415,21 @@ function EquipmentsPage() {
                 mas perderão a referência.
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {del.error && (
+              <p className="text-sm text-destructive" role="alert">
+                {getUserFacingError(del.error, "Não foi possível remover o equipamento.")}
+              </p>
+            )}
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancelar</AlertDialogCancel>
-              <AlertDialogAction onClick={() => toDelete && del.mutate(toDelete.id)}>
-                Remover
+              <AlertDialogCancel disabled={del.isPending}>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={del.isPending}
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (toDelete && !del.isPending) del.mutate(toDelete.id);
+                }}
+              >
+                {del.isPending ? "Removendo…" : "Remover"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -535,6 +561,9 @@ function EquipmentDialog({
   readOnly: boolean;
 }) {
   const qc = useQueryClient();
+  const permissions = usePermissions();
+  const canViewVault =
+    open && editing !== null && canViewPasswordVault(permissions.has, { equipmentId: editing.id });
   const [form, setForm] = useState({
     company_id: "",
     contact_id: "",
@@ -656,234 +685,275 @@ function EquipmentDialog({
       qc.invalidateQueries({ queryKey: ["equipments"] });
       onOpenChange(false);
     },
-    onError: (e: Error) =>
-      toast.error(
-        e.message.includes("equipments_tenant_asset_tag_uidx")
-          ? "Já existe um equipamento cadastrado com este patrimônio."
-          : getUserFacingError(e, "Não foi possível salvar o equipamento."),
-      ),
   });
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+  const changeOpen = (nextOpen: boolean) => {
+    if (save.isPending) return;
+    if (!nextOpen) save.reset();
+    onOpenChange(nextOpen);
+  };
+
+  const details = (
+    <div className="space-y-4">
+      <ReadOnlyNotice show={readOnly} />
       <ReadOnlyProvider readOnly={readOnly}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 text-xs sm:max-w-5xl [&_label]:text-xs [&_input]:h-8 [&_input]:text-xs [&_button[role=combobox]]:h-8 [&_button[role=combobox]]:text-xs">
-          <DialogHeader className="pb-1">
-            <DialogTitle className="text-sm">
-              {readOnly
-                ? "Visualizar equipamento"
-                : editing
-                  ? "Editar equipamento"
-                  : "Novo equipamento"}
-            </DialogTitle>
-          </DialogHeader>
-          <ReadOnlyNotice show={readOnly} />
-          <form
-            className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (readOnly) return;
-              const r = schema.safeParse({ ...form, contact_id: form.contact_id || null });
-              if (!r.success) {
-                toast.error(getValidationErrorMessage(r.error));
-                return;
-              }
-              save.mutate(r.data);
-            }}
-          >
-            <div className="sm:col-span-2">
-              <Label>Cliente *</Label>
-              <Select
-                value={form.company_id}
-                onValueChange={(v) => setForm({ ...form, company_id: v, contact_id: "" })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {companies?.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="sm:col-span-2">
-              <Label>Contato responsável</Label>
-              <Select
-                value={form.contact_id || NONE}
-                onValueChange={(v) => setForm({ ...form, contact_id: v === NONE ? "" : v })}
-                disabled={!form.company_id}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={form.company_id ? "Nenhum" : "Selecione o cliente"} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Nenhum</SelectItem>
-                  {contacts?.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {/* Linha 2 */}
-            <div>
-              <Label>Nome / Identificação *</Label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Ex: Notebook Diretoria"
+        <form
+          className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 [&_label]:text-xs [&_input]:h-8 [&_input]:text-xs [&_button[role=combobox]]:h-8 [&_button[role=combobox]]:text-xs"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (readOnly || save.isPending) return;
+            const r = schema.safeParse({ ...form, contact_id: form.contact_id || null });
+            if (!r.success) {
+              toast.error(getValidationErrorMessage(r.error));
+              return;
+            }
+            save.mutate(r.data);
+          }}
+        >
+          <div className="sm:col-span-2">
+            <Label>Cliente *</Label>
+            <Select
+              value={form.company_id}
+              onValueChange={(v) => setForm({ ...form, company_id: v, contact_id: "" })}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Selecione…" />
+              </SelectTrigger>
+              <SelectContent>
+                {companies?.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="sm:col-span-2">
+            <Label>Contato responsável</Label>
+            <Select
+              value={form.contact_id || NONE}
+              onValueChange={(v) => setForm({ ...form, contact_id: v === NONE ? "" : v })}
+              disabled={!form.company_id}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder={form.company_id ? "Nenhum" : "Selecione o cliente"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>Nenhum</SelectItem>
+                {contacts?.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {/* Linha 2 */}
+          <div>
+            <Label>Nome / Identificação *</Label>
+            <Input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="Ex: Notebook Diretoria"
+            />
+          </div>
+          <div>
+            <Label>Patrimônio</Label>
+            <Input
+              value={form.asset_tag}
+              onChange={(e) => setForm({ ...form, asset_tag: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Número de série</Label>
+            <Input
+              value={form.serial_number}
+              onChange={(e) => setForm({ ...form, serial_number: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Status</Label>
+            <Select
+              value={form.status}
+              onValueChange={(v) => setForm({ ...form, status: v as typeof form.status })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="active">Ativo</SelectItem>
+                <SelectItem value="maintenance">Manutenção</SelectItem>
+                <SelectItem value="retired">Baixado</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {/* Linha 3 */}
+          <div>
+            <Label>Localização</Label>
+            <Input
+              value={form.location}
+              onChange={(e) => setForm({ ...form, location: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Tipo</Label>
+            <Input
+              value={form.type}
+              onChange={(e) => setForm({ ...form, type: e.target.value })}
+              placeholder="Notebook, Desktop…"
+            />
+          </div>
+          <div>
+            <Label>Marca</Label>
+            <Input
+              value={form.brand}
+              onChange={(e) => setForm({ ...form, brand: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Modelo</Label>
+            <Input
+              value={form.model}
+              onChange={(e) => setForm({ ...form, model: e.target.value })}
+            />
+          </div>
+          {/* Linha 4 */}
+          <div className="sm:col-span-2">
+            <Label>Processador</Label>
+            <Input
+              value={form.processor}
+              onChange={(e) => setForm({ ...form, processor: e.target.value })}
+              placeholder="Ex: i7-1260P"
+            />
+          </div>
+          <div>
+            <Label>Memória</Label>
+            <Input
+              value={form.memory}
+              onChange={(e) => setForm({ ...form, memory: e.target.value })}
+              placeholder="Ex: 16 GB"
+            />
+          </div>
+          <div>
+            <Label>Armazenamento</Label>
+            <Input
+              value={form.storage}
+              onChange={(e) => setForm({ ...form, storage: e.target.value })}
+              placeholder="Ex: SSD 512 GB"
+            />
+          </div>
+          {/* Linha 5 */}
+          <div className="sm:col-span-2">
+            <Label>Sistema operacional</Label>
+            <Input
+              value={form.operating_system}
+              onChange={(e) => setForm({ ...form, operating_system: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Data de aquisição</Label>
+            <Input
+              type="date"
+              value={form.purchase_date}
+              onChange={(e) => setForm({ ...form, purchase_date: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>Garantia até</Label>
+            <Input
+              type="date"
+              value={form.warranty_until}
+              onChange={(e) => setForm({ ...form, warranty_until: e.target.value })}
+            />
+          </div>
+          {/* Linha 6 */}
+          <div className="sm:col-span-2">
+            <Label>Chave do Sistema Operacional</Label>
+            <Input
+              value={form.os_key}
+              onChange={(e) => setForm({ ...form, os_key: e.target.value })}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Label>Chave do Office</Label>
+            <Input
+              value={form.office_key}
+              onChange={(e) => setForm({ ...form, office_key: e.target.value })}
+            />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4">
+            <Label>Observações</Label>
+            <div className="[&_.ProseMirror]:min-h-[80px] [&_.ProseMirror]:max-h-[120px] [&_.ProseMirror]:overflow-y-auto">
+              <RichTextEditor
+                value={form.notes}
+                onChange={(html) => setForm({ ...form, notes: html })}
               />
             </div>
-            <div>
-              <Label>Patrimônio</Label>
-              <Input
-                value={form.asset_tag}
-                onChange={(e) => setForm({ ...form, asset_tag: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Número de série</Label>
-              <Input
-                value={form.serial_number}
-                onChange={(e) => setForm({ ...form, serial_number: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Status</Label>
-              <Select
-                value={form.status}
-                onValueChange={(v) => setForm({ ...form, status: v as typeof form.status })}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">Ativo</SelectItem>
-                  <SelectItem value="maintenance">Manutenção</SelectItem>
-                  <SelectItem value="retired">Baixado</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {/* Linha 3 */}
-            <div>
-              <Label>Localização</Label>
-              <Input
-                value={form.location}
-                onChange={(e) => setForm({ ...form, location: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Tipo</Label>
-              <Input
-                value={form.type}
-                onChange={(e) => setForm({ ...form, type: e.target.value })}
-                placeholder="Notebook, Desktop…"
-              />
-            </div>
-            <div>
-              <Label>Marca</Label>
-              <Input
-                value={form.brand}
-                onChange={(e) => setForm({ ...form, brand: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Modelo</Label>
-              <Input
-                value={form.model}
-                onChange={(e) => setForm({ ...form, model: e.target.value })}
-              />
-            </div>
-            {/* Linha 4 */}
-            <div className="sm:col-span-2">
-              <Label>Processador</Label>
-              <Input
-                value={form.processor}
-                onChange={(e) => setForm({ ...form, processor: e.target.value })}
-                placeholder="Ex: i7-1260P"
-              />
-            </div>
-            <div>
-              <Label>Memória</Label>
-              <Input
-                value={form.memory}
-                onChange={(e) => setForm({ ...form, memory: e.target.value })}
-                placeholder="Ex: 16 GB"
-              />
-            </div>
-            <div>
-              <Label>Armazenamento</Label>
-              <Input
-                value={form.storage}
-                onChange={(e) => setForm({ ...form, storage: e.target.value })}
-                placeholder="Ex: SSD 512 GB"
-              />
-            </div>
-            {/* Linha 5 */}
-            <div className="sm:col-span-2">
-              <Label>Sistema operacional</Label>
-              <Input
-                value={form.operating_system}
-                onChange={(e) => setForm({ ...form, operating_system: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Data de aquisição</Label>
-              <Input
-                type="date"
-                value={form.purchase_date}
-                onChange={(e) => setForm({ ...form, purchase_date: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>Garantia até</Label>
-              <Input
-                type="date"
-                value={form.warranty_until}
-                onChange={(e) => setForm({ ...form, warranty_until: e.target.value })}
-              />
-            </div>
-            {/* Linha 6 */}
-            <div className="sm:col-span-2">
-              <Label>Chave do Sistema Operacional</Label>
-              <Input
-                value={form.os_key}
-                onChange={(e) => setForm({ ...form, os_key: e.target.value })}
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Label>Chave do Office</Label>
-              <Input
-                value={form.office_key}
-                onChange={(e) => setForm({ ...form, office_key: e.target.value })}
-              />
-            </div>
-            <div className="sm:col-span-2 lg:col-span-4">
-              <Label>Observações</Label>
-              <div className="[&_.ProseMirror]:min-h-[80px] [&_.ProseMirror]:max-h-[120px] [&_.ProseMirror]:overflow-y-auto">
-                <RichTextEditor
-                  value={form.notes}
-                  onChange={(html) => setForm({ ...form, notes: html })}
-                />
-              </div>
-            </div>
-            <DialogFooter className="pt-1 sm:col-span-2 lg:col-span-4">
-              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                {readOnly ? "Fechar" : "Cancelar"}
+          </div>
+          {save.error && (
+            <p className="text-sm text-destructive sm:col-span-2 lg:col-span-4" role="alert">
+              {save.error.message.includes("equipments_tenant_asset_tag_uidx")
+                ? "Já existe um equipamento cadastrado com este patrimônio."
+                : getUserFacingError(save.error, "Não foi possível salvar o equipamento.")}
+            </p>
+          )}
+          <DialogFooter className="pt-1 sm:col-span-2 lg:col-span-4">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={save.isPending}
+              onClick={() => changeOpen(false)}
+            >
+              {readOnly ? "Fechar" : "Cancelar"}
+            </Button>
+            {!readOnly && (
+              <Button type="submit" size="sm" disabled={save.isPending}>
+                {save.isPending ? "Salvando…" : "Salvar"}
               </Button>
-              {!readOnly && (
-                <Button type="submit" size="sm" disabled={save.isPending}>
-                  {save.isPending ? "Salvando…" : "Salvar"}
-                </Button>
-              )}
-            </DialogFooter>
-          </form>
-        </DialogContent>
+            )}
+          </DialogFooter>
+        </form>
       </ReadOnlyProvider>
+    </div>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:max-w-5xl">
+        <DialogHeader className="pb-1">
+          <DialogTitle className="text-sm">
+            {readOnly
+              ? "Visualizar equipamento"
+              : editing
+                ? "Editar equipamento"
+                : "Novo equipamento"}
+          </DialogTitle>
+        </DialogHeader>
+        {canViewVault && editing ? (
+          <Tabs defaultValue="dados" className="w-full min-w-0">
+            <TabsList
+              aria-label="Ficha do equipamento"
+              className="h-auto [&>button]:min-h-11 sm:[&>button]:min-h-8"
+            >
+              <TabsTrigger value="dados">Dados</TabsTrigger>
+              <TabsTrigger value="cofre">Cofre de Senhas</TabsTrigger>
+            </TabsList>
+            <TabsContent value="dados" className="mt-4">
+              {details}
+            </TabsContent>
+            <TabsContent value="cofre" className="mt-4">
+              <VaultPanel
+                key={editing.id}
+                companyId={editing.company_id}
+                equipmentId={editing.id}
+              />
+            </TabsContent>
+          </Tabs>
+        ) : (
+          details
+        )}
+      </DialogContent>
     </Dialog>
   );
 }

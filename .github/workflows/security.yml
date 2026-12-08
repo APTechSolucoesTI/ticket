@@ -39,6 +39,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm --filter web exec tsc --noEmit
       - run: node scripts/security/test-settings-navigation.mjs
+      - run: node --test scripts/security/test-password-vault-context.mjs scripts/test-vault-ui.mjs
       - run: node scripts/security/test-contact-channels.mjs
       - run: node scripts/security/test-portal-chat-contact.mjs
       - run: pnpm --filter api exec tsc --noEmit
@@ -116,6 +117,12 @@ jobs:
           VITE_API_URL: /backend
       - name: Ticket subject, detail, attendance and inbox regressions
         run: node scripts/security/test-ticket-ui.mjs
+        env:
+          APTICKET_PLAYWRIGHT_MODULE: ${{ runner.temp }}/apticket-browser/node_modules/playwright
+      - name: Vault permissions, context and protected-field regressions
+        run: |
+          node scripts/security/test-password-vault-entry-points.mjs
+          node scripts/security/test-password-vault-access.mjs
         env:
           APTICKET_PLAYWRIGHT_MODULE: ${{ runner.temp }}/apticket-browser/node_modules/playwright
 

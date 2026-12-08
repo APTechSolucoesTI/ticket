@@ -1,0 +1,530 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const web = path.join(root, "apps/web");
+const requireWeb = createRequire(path.join(web, "package.json"));
+const requireTools = createRequire(
+  path.join(root, "node_modules/.cache/atomic-flow-tools/package.json"),
+);
+const { chromium } = requireTools(process.env.APTICKET_PLAYWRIGHT_MODULE || "playwright");
+const { createServer } = await import(pathToFileURL(requireWeb.resolve("vite")).href);
+const { default: react } = await import(
+  pathToFileURL(requireWeb.resolve("@vitejs/plugin-react")).href
+);
+const { default: tailwind } = await import(
+  pathToFileURL(requireWeb.resolve("@tailwindcss/vite")).href
+);
+const directory = path.join(root, "node_modules/.cache/password-vault-access");
+const fixture = path.join(root, "scripts/security/fixtures/password-vault-access.tsx");
+const fsUrl = (file) => `/@fs/${file.replaceAll("\\", "/")}`;
+await mkdir(directory, { recursive: true });
+await writeFile(
+  path.join(directory, "index.html"),
+  `<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="${fsUrl(path.join(web, "src/styles.css"))}"></head><body><div id="root"></div><script type="module" src="${fsUrl(fixture)}"></script></body></html>`,
+);
+
+const server = await createServer({
+  configFile: false,
+  envDir: false,
+  root: directory,
+  logLevel: "warn",
+  plugins: [
+    react(),
+    tailwind(),
+    {
+      name: "fixture-permissions",
+      resolveId(id) {
+        if (id === "\0fixture-permissions") return id;
+      },
+      load(id) {
+        if (id === "\0fixture-permissions")
+          return `import { useSyncExternalStore } from "react";
+            const listeners = new Set();
+            let canViewTickets = true;
+            window.revokeTicketPermission = () => { canViewTickets = false; listeners.forEach((notify) => notify()); };
+            const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+            export function usePermissions() {
+              const tickets = useSyncExternalStore(subscribe, () => canViewTickets);
+              return { loading: false, has: (module) => module !== "tickets" || tickets };
+            }`;
+      },
+    },
+  ],
+  resolve: {
+    alias: [
+      { find: "@/lib/use-permissions", replacement: "\0fixture-permissions" },
+      { find: "@", replacement: path.join(web, "src") },
+      ...["react", "react-dom", "@tanstack/react-query"].map((name) => ({
+        find: name,
+        replacement: path.dirname(requireWeb.resolve(`${name}/package.json`)),
+      })),
+    ],
+  },
+  optimizeDeps: { entries: [fixture] },
+  server: { host: "127.0.0.1", port: 0, fs: { allow: [root] } },
+});
+
+let browser;
+try {
+  await server.listen();
+  const windowsChrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+  const executablePath =
+    process.env.CHROME_PATH ?? (existsSync(windowsChrome) ? windowsChrome : undefined);
+  browser = await chromium.launch({ headless: true, executablePath });
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.vaultClipboard = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value) => {
+          if (window.rejectVaultClipboardOnce) {
+            window.rejectVaultClipboardOnce = false;
+            throw new DOMException("User activation required", "NotAllowedError");
+          }
+          window.vaultClipboard.push(value);
+        },
+      },
+    });
+  });
+  const requests = [];
+  const listQueries = [];
+  const auditQueries = [];
+  let delayed;
+  let rejectCreate = true;
+  await page.route(/\/backend\/vault\/entries(?:[/?].*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const action = url.pathname.split("/").at(-1);
+    if (route.request().method() === "GET") {
+      listQueries.push(Object.fromEntries(url.searchParams));
+      const pageNo = Number(url.searchParams.get("page"));
+      const title = pageNo === 1 ? "Primeira credencial" : "Segunda credencial";
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              id: `entry-${pageNo}`,
+              company_id: "company-id",
+              company_name: "Empresa de teste",
+              equipment_id: "test-equipment",
+              equipment_name: "Equipamento de teste",
+              title,
+              category: "server",
+              address: null,
+              port: null,
+              tags: [],
+              expires_at: null,
+              has_login: false,
+              has_secret: true,
+              has_notes: false,
+              created_by: "user-id",
+              updated_by: "user-id",
+              created_at: "2026-12-07T00:00:00Z",
+              updated_at: "2026-12-07T00:00:00Z",
+              version: 7,
+            },
+          ],
+          total: 11,
+          page: pageNo,
+          pageSize: 10,
+        },
+      });
+      return;
+    }
+    requests.push({
+      action,
+      method: route.request().method(),
+      body:
+        route.request().method() === "DELETE"
+          ? Object.fromEntries(url.searchParams)
+          : route.request().postDataJSON(),
+    });
+    if (delayed) await delayed;
+    if (action === "entries" && rejectCreate) {
+      rejectCreate = false;
+      await route.fulfill({
+        status: 503,
+        json: { message: "Operação temporariamente indisponível." },
+      });
+      return;
+    }
+    if (action === "copy" || action === "reveal")
+      await route.fulfill({ json: { value: "Synthetic protected value" } });
+    else await route.fulfill({ status: 204 });
+  });
+  await page.route(/\/backend\/vault\/options(?:\?|$)/, async (route) => {
+    const companyId = new URL(route.request().url()).searchParams.get("companyId");
+    await route.fulfill({
+      json: {
+        companies: [
+          { id: "company-id", name: "Empresa de teste" },
+          { id: "another-company", name: "Outra empresa" },
+        ],
+        equipments:
+          companyId === "company-id"
+            ? [{ id: "test-equipment", name: "Equipamento de teste" }]
+            : [],
+      },
+    });
+  });
+  await page.route(/\/backend\/vault\/audit(?:\?|$)/, (route) => {
+    const url = new URL(route.request().url());
+    auditQueries.push(Object.fromEntries(url.searchParams));
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            id: "audit-id",
+            actor_id: "user-id",
+            actor_name: "Pessoa de teste",
+            entry_id: "entry-1",
+            company_id: "company-id",
+            destination_company_id: null,
+            equipment_id: null,
+            ticket_id: "ticket-id",
+            action: "edit",
+            attempted_action: null,
+            changed_fields: ["title"],
+            created_at: "2026-12-07T00:00:00Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    });
+  });
+  await page.clock.install();
+  await page.goto(server.resolvedUrls.local[0]);
+
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const secret = page.getByText("Synthetic protected value", { exact: true });
+  const password = page.getByLabel("Senha atual da sua conta", { exact: true });
+  const dialog = page.getByRole("dialog", { name: "Servidor de teste" });
+  const requestBody = {
+    version: 7,
+    ticketId: "ticket-id",
+    field: "secret",
+    currentPassword: "synthetic-confirmation",
+  };
+
+  async function confirm(action) {
+    await button(`${action} Senha / segredo`).click();
+    assert.equal(await password.evaluate((input) => document.activeElement === input), true);
+    await password.fill(requestBody.currentPassword);
+    await button("Confirmar").click();
+  }
+
+  await button("Abrir credencial").focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  assert.equal(await secret.count(), 0);
+  assert.equal(requests.length, 0);
+  await confirm("Revelar");
+  await secret.waitFor();
+  assert.deepEqual(requests[0], { action: "reveal", method: "POST", body: requestBody });
+  assert.equal(await page.evaluate(() => window.vaultClipboard.length), 0);
+  await page.clock.fastForward(30_100);
+  await secret.waitFor({ state: "detached" });
+
+  await confirm("Copiar");
+  await password.waitFor({ state: "detached" });
+  assert.deepEqual(requests[1], { action: "copy", method: "POST", body: requestBody });
+  assert.deepEqual(await page.evaluate(() => window.vaultClipboard), ["Synthetic protected value"]);
+  assert.equal(await secret.count(), 0);
+
+  await page.evaluate(() => {
+    window.rejectVaultClipboardOnce = true;
+  });
+  await confirm("Copiar");
+  const fallback = button("Copiar agora");
+  await fallback.waitFor({ timeout: 1800 });
+  const beforeFallback = requests.length;
+  assert.equal(await secret.count(), 0);
+  await fallback.click();
+  await fallback.waitFor({ state: "detached" });
+  assert.equal(requests.length, beforeFallback);
+  assert.equal(await page.evaluate(() => window.vaultClipboard.length), 2);
+
+  await page.evaluate(() => {
+    window.rejectVaultClipboardOnce = true;
+  });
+  await confirm("Copiar");
+  await fallback.waitFor();
+  await page.clock.fastForward(30_100);
+  await fallback.waitFor({ state: "detached" });
+
+  await confirm("Revelar");
+  await secret.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await secret.waitFor({ state: "detached" });
+
+  let release;
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await confirm("Copiar");
+  await button("Fechar").click();
+  await dialog.waitFor({ state: "detached" });
+  await page.clock.fastForward(25);
+  assert.equal(
+    await button("Abrir credencial").evaluate((element) => document.activeElement === element),
+    true,
+  );
+  const closedResponse = page.waitForResponse((response) => response.url().endsWith("/copy"));
+  release();
+  await (await closedResponse).finished();
+  await page.clock.runFor(25);
+  assert.equal(await page.evaluate(() => window.vaultClipboard.length), 2);
+  assert.equal(await secret.count(), 0);
+
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await button("Abrir credencial").click();
+  await confirm("Revelar");
+  await page.evaluate(() => window.clearVaultSession());
+  await dialog.waitFor({ state: "detached" });
+  const invalidSessionResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/reveal"),
+  );
+  release();
+  await (await invalidSessionResponse).finished();
+  await page.clock.runFor(25);
+  assert.equal(await secret.count(), 0);
+
+  await page.reload();
+  await button("Editar teste").click();
+  const edit = page.getByRole("dialog", { name: "Editar credencial" });
+  const protectedField = page.getByLabel("Senha / segredo", { exact: true });
+  assert.equal(await protectedField.inputValue(), "");
+  assert.equal(await password.count(), 0);
+  await page.getByLabel("Título", { exact: true }).fill("Título atualizado");
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await button("Salvar credencial").click();
+  await button("Salvando…").waitFor();
+  try {
+    assert.equal(await button("Cancelar").isDisabled(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await edit.isVisible(), true);
+  } finally {
+    release();
+  }
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1), {
+    action: "entry-id",
+    method: "PATCH",
+    body: { title: "Título atualizado", ticketId: "ticket-id", version: 7 },
+  });
+
+  await button("Abrir listagem").click();
+  const title = page.getByRole("heading", { name: "Cofre de Senhas", level: 1 });
+  await title.waitFor();
+  for (const [width, dark] of [
+    [390, false],
+    [768, true],
+    [1440, false],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), dark);
+    const list =
+      width < 768 ? page.getByRole("list", { name: "Credenciais" }) : page.getByRole("table");
+    await list.getByText("Primeira credencial", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      true,
+    );
+    const create = await button("Nova credencial").boundingBox();
+    assert.ok(create && create.x >= 0 && create.x + create.width <= width);
+    if (width < 640) assert.ok(create.height >= 44);
+  }
+  await button("Próxima página").click();
+  await page.getByRole("table").getByText("Segunda credencial", { exact: true }).waitFor();
+  assert.deepEqual(listQueries.at(-1), {
+    companyId: "company-id",
+    ticketId: "ticket-id",
+    page: "2",
+    pageSize: "10",
+  });
+  await page.getByRole("textbox", { name: "Buscar credenciais por título" }).fill("Primeira");
+  await page.clock.runFor(400);
+  await page.getByRole("table").getByText("Primeira credencial", { exact: true }).waitFor();
+  assert.deepEqual(listQueries.at(-1), {
+    companyId: "company-id",
+    ticketId: "ticket-id",
+    title: "Primeira",
+    page: "1",
+    pageSize: "10",
+  });
+  await button("Auditoria").click();
+  await page
+    .getByRole("table", { name: "Eventos de auditoria" })
+    .getByText("Pessoa de teste", { exact: true })
+    .waitFor();
+  assert.deepEqual(auditQueries.at(-1), { companyId: "company-id", page: "1", pageSize: "10" });
+
+  await button("Credenciais").click();
+  async function chooseRowAction(name) {
+    await button("Mais ações para Primeira credencial").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  }
+  await chooseRowAction("Transferir para outro cliente");
+  await page.getByLabel("Cliente de destino", { exact: true }).selectOption("another-company");
+  assert.equal(await page.getByLabel("Equipamento de destino", { exact: true }).inputValue(), "");
+  await password.fill(requestBody.currentPassword);
+  delayed = new Promise((resolve) => {
+    release = resolve;
+  });
+  await button("Transferir credencial").click();
+  const transfer = page.getByRole("dialog", { name: "Transferir credencial" });
+  await button("Transferindo…").waitFor();
+  try {
+    assert.equal(await button("Cancelar").isDisabled(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await transfer.isVisible(), true);
+  } finally {
+    release();
+  }
+  await transfer.waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1), {
+    action: "transfer",
+    method: "POST",
+    body: {
+      companyId: "another-company",
+      equipmentId: null,
+      currentPassword: requestBody.currentPassword,
+      ticketId: "ticket-id",
+      version: 7,
+    },
+  });
+
+  await chooseRowAction("Desvincular equipamento");
+  await button("Desvincular equipamento").click();
+  await page
+    .getByRole("alertdialog", { name: "Desvincular equipamento" })
+    .waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1), {
+    action: "detach",
+    method: "POST",
+    body: { ticketId: "ticket-id", version: 7 },
+  });
+
+  await chooseRowAction("Excluir");
+  const deletion = page.getByRole("alertdialog", { name: "Excluir credencial" });
+  await deletion.waitFor();
+  assert.equal(
+    await deletion
+      .getByRole("button", { name: "Cancelar" })
+      .evaluate((element) => document.activeElement === element),
+    true,
+  );
+  await button("Excluir credencial").click();
+  await deletion.waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1), {
+    action: "entry-1",
+    method: "DELETE",
+    body: { ticketId: "ticket-id", version: "7" },
+  });
+
+  await button("Editar teste").click();
+  await page.getByLabel("Remover senha / segredo atual", { exact: true }).check();
+  await password.fill(requestBody.currentPassword);
+  const beforeInvalid = requests.length;
+  await button("Salvar credencial").click();
+  await page
+    .getByRole("alert")
+    .getByText(/mantenha pelo menos uma senha/i)
+    .waitFor();
+  assert.equal(requests.length, beforeInvalid);
+  await page.getByLabel("Notas", { exact: true }).fill("Nota sintética em substituição");
+  await button("Salvar credencial").click();
+  await edit.waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1).body, {
+    secret: null,
+    notes: "Nota sintética em substituição",
+    currentPassword: requestBody.currentPassword,
+    ticketId: "ticket-id",
+    version: 7,
+  });
+
+  await button("Cadastrar teste").click();
+  const company = page.getByLabel("Cliente", { exact: true });
+  const equipment = page.getByLabel("Equipamento", { exact: true });
+  await company.selectOption("company-id");
+  await equipment.selectOption("test-equipment");
+  await company.selectOption("another-company");
+  assert.equal(await equipment.inputValue(), "");
+  await page.getByLabel("Título", { exact: true }).fill("Nova credencial de teste");
+  await button("Gerador de senhas").click();
+  await button("Preencher senha gerada").click();
+  const generated = await protectedField.inputValue();
+  assert.equal(generated.length, 24);
+  await password.fill(requestBody.currentPassword);
+  await button("Salvar credencial").click();
+  await page
+    .getByRole("alert")
+    .getByText("Não foi possível salvar a credencial.", { exact: true })
+    .waitFor();
+  const { requestId } = requests.at(-1).body;
+  assert.match(requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.equal(await password.inputValue(), "");
+  await password.fill(requestBody.currentPassword);
+  await button("Salvar credencial").click();
+  await page.getByRole("dialog", { name: "Nova credencial" }).waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1), {
+    action: "entries",
+    method: "POST",
+    body: {
+      companyId: "another-company",
+      requestId,
+      equipmentId: null,
+      title: "Nova credencial de teste",
+      category: "other",
+      address: null,
+      port: null,
+      tags: [],
+      expiresAt: null,
+      secret: generated,
+      currentPassword: requestBody.currentPassword,
+    },
+  });
+
+  await button("Abrir listagem central").click();
+  await button("Auditoria").click();
+  const auditTable = page.getByRole("table", { name: "Eventos de auditoria" });
+  await auditTable.getByText("ticket-id", { exact: true }).waitFor();
+  await page.evaluate(() => window.revokeTicketPermission());
+  await auditTable.getByText("ticket-id", { exact: true }).waitFor({ state: "detached" });
+  await button("Auditoria").click();
+  await auditTable.getByText("Pessoa de teste", { exact: true }).waitFor();
+  assert.equal(await auditTable.getByText("ticket-id", { exact: true }).count(), 0);
+
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS protected fields stay masked until confirmation, expire, and clear on blur, dismissal and session change",
+  );
+  console.log(
+    "PASS clipboard fallback reuses the same disclosure without revealing it and expires after 30 seconds",
+  );
+  console.log(
+    "PASS metadata edits preserve protected values, explicit removal is validated, and create resets equipment when switching companies",
+  );
+  console.log(
+    "PASS desktop, tablet and mobile layouts stay within the viewport and retain ticket scope during pagination, search and audit",
+  );
+  console.log(
+    "PASS transfer, detach and delete preserve ticket scope and pending writes prevent user dismissal",
+  );
+} finally {
+  await browser?.close();
+  await server.close();
+}
