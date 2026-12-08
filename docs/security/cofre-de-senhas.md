@@ -9,6 +9,8 @@
 
 A API continua servindo os demais módulos com a configuração do cofre ausente. As operações que exigem cifra ou decifra do cofre retornam indisponibilidade até que haja uma chave ativa válida. A função de confirmação usa a senha da conta interna do APTicket, com limite compartilhado por usuário no Redis. Contas sem senha cadastrada usam o fluxo de redefinição existente.
 
+No Docker, também é possível montar um volume privado apenas na API, em `/run/apticket-vault`. O processo lê o arquivo opcional `/run/apticket-vault/config.env` na inicialização. Use as mesmas variáveis dentro desse arquivo, em um volume persistente protegido, com permissões de leitura restritas ao processo da API. Variáveis já injetadas no ambiente têm precedência. Preserve a cópia protegida do arquivo em armazenamento independente.
+
 ## Backup e recuperação
 
 - Faça backup do banco, incluindo `apticket.vault_entries` e `apticket.vault_audit`, de acordo com a retenção vigente. A criptografia da infraestrutura protege o backup completo, que inclui outros dados além dos envelopes do cofre.
@@ -23,9 +25,9 @@ A API continua servindo os demais módulos com a configuração do cofre ausente
 3. Execute os comandos abaixo em uma instância administrativa da API com a mesma configuração secreta usada no ambiente. O comando `--check` percorre os envelopes, verifica a integridade e conta campos por identificador de chave. O comando `--apply` recifra os campos antigos em lotes, valida a versão de cada registro e grava o evento de rotação. A saída se limita a indicadores operacionais.
 
    ```sh
-   node dist/vault/vault-key-rotation.js --check
-   node dist/vault/vault-key-rotation.js --apply
-   node dist/vault/vault-key-rotation.js --check
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --check
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --apply
+   node --env-file-if-exists=/run/apticket-vault/config.env dist/vault/vault-key-rotation.js --check
    ```
 
 4. Se houver conflitos, repita a recifragem para os registros remanescentes. Em falha de integridade ou configuração, preserve as chaves e investigue com o ambiente isolado. Reiniciar o comando é seguro após corrigir a causa.
