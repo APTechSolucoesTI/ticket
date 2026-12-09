@@ -255,13 +255,20 @@ try {
 
   const button = (name) => page.getByRole("button", { name, exact: true });
   const combobox = (name) => page.getByRole("combobox", { name, exact: true });
+  const selectDialog = (field) =>
+    page.getByRole("dialog", {
+      name: `Selecionar ${field.toLocaleLowerCase("pt-BR")}`,
+      exact: true,
+    });
   async function selectOption(field, option, search) {
     await combobox(field).click();
+    const dropdown = selectDialog(field);
     if (search) {
-      await combobox("Buscar opções").fill(search);
+      await dropdown.getByRole("combobox", { name: "Buscar opções", exact: true }).fill(search);
       await page.clock.runFor(400);
     }
-    await page.getByRole("option", { name: option, exact: true }).click();
+    await dropdown.getByRole("option", { name: option, exact: true }).click();
+    await dropdown.waitFor({ state: "hidden" });
   }
   const secret = page.getByText("Synthetic protected value", { exact: true });
   const password = page.getByLabel("Senha atual da sua conta", { exact: true });
@@ -633,19 +640,23 @@ try {
 
   await button("Cadastrar teste").click();
   const equipment = combobox("Equipamento");
+  const equipmentOptions = selectDialog("Equipamento");
+  const equipmentSearch = equipmentOptions.getByRole("combobox", { name: "Buscar opções" });
   assert.equal(await equipment.isDisabled(), true);
   await selectOption("Cliente", "Empresa de teste");
   await equipment.click();
-  await combobox("Buscar opções").fill("Sem correspondência");
+  await equipmentSearch.fill("Sem correspondência");
   await page.clock.runFor(400);
-  await page.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
+  await equipmentOptions.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await equipmentOptions.waitFor({ state: "hidden" });
   assert.equal(await equipment.innerText(), "Sem equipamento");
   await equipment.click();
-  await combobox("Buscar opções").fill("Equipamento de teste");
+  await equipmentSearch.fill("Equipamento de teste");
   await page.clock.runFor(400);
-  await button("Tentar novamente").press("Enter");
-  await page.getByRole("option", { name: "Equipamento de teste", exact: true }).click();
+  await equipmentOptions.getByRole("button", { name: "Tentar novamente" }).press("Enter");
+  await equipmentOptions.getByRole("option", { name: "Equipamento de teste", exact: true }).click();
+  await equipmentOptions.waitFor({ state: "hidden" });
   assert.deepEqual(optionQueries.at(-1), {
     companyId: "company-id",
     search: "Equipamento de teste",
@@ -655,9 +666,11 @@ try {
   assert.deepEqual(optionQueries.at(-1), { search: "Outra empresa" });
   assert.equal(await equipment.innerText(), "Sem equipamento");
   await combobox("Categoria").press("ArrowDown");
-  await combobox("Buscar opções").fill("Servidor");
-  await page.getByRole("option", { name: "Servidor", exact: true }).waitFor();
-  await button("Concluir").click();
+  const categoryOptions = selectDialog("Categoria");
+  await categoryOptions.getByRole("combobox", { name: "Buscar opções" }).fill("Servidor");
+  await categoryOptions.getByRole("option", { name: "Servidor", exact: true }).waitFor();
+  await categoryOptions.getByRole("button", { name: "Concluir" }).click();
+  await categoryOptions.waitFor({ state: "hidden" });
   assert.equal(await combobox("Categoria").innerText(), "Servidor");
   await page.getByLabel("Subcategoria", { exact: true }).fill("Infraestrutura");
   const address = page.getByRole("textbox", { name: "Endereço", exact: true });
