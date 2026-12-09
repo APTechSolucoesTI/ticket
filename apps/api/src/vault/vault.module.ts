@@ -4,12 +4,14 @@ import { VaultCryptography } from './vault-cryptography';
 import { VaultReauthentication } from './vault-reauthentication';
 import { VaultStore } from './vault-store';
 import { VaultService } from './vault.service';
+import { VaultViewSessions } from './vault-view-sessions';
 
 @Module({
   controllers: [VaultController],
   providers: [
     VaultStore,
     VaultReauthentication,
+    VaultViewSessions,
     VaultService,
     {
       provide: VaultCryptography,

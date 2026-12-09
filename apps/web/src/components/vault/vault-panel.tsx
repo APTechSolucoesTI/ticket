@@ -36,6 +36,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useSavedTablePageSize } from "@/hooks/use-column-preferences";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/lib/auth";
@@ -46,14 +53,17 @@ import { ReadOnlyProvider } from "@/lib/permission-ui";
 import { usePermissions } from "@/lib/use-permissions";
 import { VaultAccessDialog } from "./vault-access-dialog";
 import { VaultAudit } from "./vault-audit";
-import { VaultOptionSelect, vaultButtonClass, vaultSelectClass } from "./vault-controls";
+import { VaultOptionSelect, vaultButtonClass } from "./vault-controls";
 import { VaultEditDialog } from "./vault-edit-dialog";
 import { VaultManageDialog, type VaultManageIntent } from "./vault-manage-dialog";
 import {
   buildVaultPath,
   expiryStatus,
   vaultCategories,
+  vaultEntryEndpoints,
   vaultExpiryLabels,
+  vaultSubcategorySuggestions,
+  type VaultCategory,
   type VaultEntry,
   type VaultOption,
   type VaultOptions,
@@ -72,15 +82,23 @@ type VaultAccess = {
   tickets: boolean;
 };
 type RowIntent = VaultManageIntent | "access" | "edit";
-type Modal = { kind: "create" } | { kind: RowIntent; entry: VaultEntry };
+type Modal = { kind: "create" } | { kind: RowIntent | "authorizeEdit"; entry: VaultEntry };
 type Filters = {
   company: VaultOption | null;
   equipment: VaultOption | null;
-  category: string;
+  category: VaultCategory | "";
+  subcategory: string;
   tag: string;
   expiry: string;
 };
-const emptyFilters: Filters = { company: null, equipment: null, category: "", tag: "", expiry: "" };
+const emptyFilters: Filters = {
+  company: null,
+  equipment: null,
+  category: "",
+  subcategory: "",
+  tag: "",
+  expiry: "",
+};
 const touchIcon = "size-11 sm:size-8";
 
 function Expiry({ date }: { date: string | null }) {
@@ -122,6 +140,11 @@ function entryColumns(scope: VaultScope, canUseEquipment: boolean): ListColumn<V
       className: "whitespace-nowrap",
       cell: (entry) => <span className="text-xs">{vaultCategories[entry.category]}</span>,
     },
+    {
+      key: "subcategory",
+      label: "Subcategoria",
+      cell: (entry) => <span className="text-xs">{entry.subcategory || "—"}</span>,
+    },
     { key: "expires_at", label: "Expiração", cell: (entry) => <Expiry date={entry.expires_at} /> },
   ];
   if (!scope.companyId)
@@ -152,16 +175,34 @@ function entryColumns(scope: VaultScope, canUseEquipment: boolean): ListColumn<V
     },
     {
       key: "address",
-      label: "Endereço",
+      label: "Endereços e portas",
       disableSort: true,
-      cell: (entry) => <span className="break-all text-xs">{entry.address || "—"}</span>,
+      cell: (entry) => {
+        const endpoints = vaultEntryEndpoints(entry).map(({ label, address, port }) =>
+          [label, address, port == null ? null : `Porta ${port}`].filter(Boolean).join(" · "),
+        );
+        return (
+          <span
+            className="block max-w-64 truncate text-xs"
+            title={endpoints.join("\n") || undefined}
+          >
+            {endpoints.join(" / ") || "—"}
+          </span>
+        );
+      },
     },
     {
       key: "port",
-      label: "Porta",
+      label: "Portas",
       disableSort: true,
       className: "text-right",
-      cell: (entry) => <span className="text-xs tabular-nums">{entry.port ?? "—"}</span>,
+      cell: (entry) => (
+        <span className="text-xs tabular-nums">
+          {vaultEntryEndpoints(entry)
+            .flatMap(({ port }) => port ?? [])
+            .join(", ") || "—"}
+        </span>
+      ),
     },
     {
       key: "updated_at",
@@ -299,8 +340,8 @@ function EntryActions({
 }
 
 function FilterBar({
-  title,
-  setTitle,
+  search,
+  setSearch,
   filters,
   setFilters,
   scope,
@@ -308,8 +349,8 @@ function FilterBar({
   canUseEquipment,
   clear,
 }: {
-  title: string;
-  setTitle: (value: string) => void;
+  search: string;
+  setSearch: (value: string) => void;
   filters: Filters;
   setFilters: (value: Filters) => void;
   scope: VaultScope;
@@ -320,28 +361,28 @@ function FilterBar({
   const id = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const optionsCount = Object.values(filters).filter(Boolean).length;
-  const count = optionsCount + Number(!!title.trim());
+  const count = optionsCount + Number(!!search.trim());
   const companyId = scope.companyId ?? filters.company?.id;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative min-w-[min(14rem,100%)] max-w-80 flex-1">
-        <Label className="sr-only" htmlFor={`${id}-title`}>
-          Buscar credenciais por título
+        <Label className="sr-only" htmlFor={`${id}-search`}>
+          Buscar credenciais por título, subcategoria ou endpoint
         </Label>
         <Search
           aria-hidden="true"
           className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
-          id={`${id}-title`}
+          id={`${id}-search`}
           ref={searchRef}
           className="h-11 pl-9 pr-12 text-sm sm:h-8 sm:pr-9"
-          placeholder="Buscar pelo título…"
-          value={title}
+          placeholder="Buscar título, subcategoria ou endereço…"
+          value={search}
           maxLength={160}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => setSearch(event.target.value)}
         />
-        {title && (
+        {search && (
           <Button
             type="button"
             variant="ghost"
@@ -349,7 +390,7 @@ function FilterBar({
             className={`absolute right-0 top-0 ${touchIcon}`}
             aria-label="Limpar busca"
             onClick={() => {
-              setTitle("");
+              setSearch("");
               searchRef.current?.focus();
             }}
           >
@@ -393,35 +434,67 @@ function FilterBar({
           )}
           <div className="grid gap-2">
             <Label htmlFor={`${id}-category`}>Categoria</Label>
-            <select
-              id={`${id}-category`}
-              className={vaultSelectClass}
-              value={filters.category}
-              onChange={(event) => setFilters({ ...filters, category: event.target.value })}
+            <Select
+              value={filters.category || "all"}
+              onValueChange={(value) =>
+                setFilters({
+                  ...filters,
+                  category: value === "all" ? "" : (value as VaultCategory),
+                  subcategory: "",
+                })
+              }
             >
-              <option value="">Todas as categorias</option>
-              {Object.entries(vaultCategories).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${id}-category`} className="h-11 sm:h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todas as categorias</SelectItem>
+                {Object.entries(vaultCategories).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-subcategory`}>Subcategoria</Label>
+            <Input
+              id={`${id}-subcategory`}
+              className="h-11 text-sm sm:h-9"
+              maxLength={80}
+              list={filters.category ? `${id}-subcategories` : undefined}
+              value={filters.subcategory}
+              onChange={(event) => setFilters({ ...filters, subcategory: event.target.value })}
+            />
+            {filters.category && (
+              <datalist id={`${id}-subcategories`}>
+                {vaultSubcategorySuggestions[filters.category].map((value) => (
+                  <option key={value} value={value} />
+                ))}
+              </datalist>
+            )}
           </div>
           <div className="grid gap-2">
             <Label htmlFor={`${id}-expiry`}>Expiração</Label>
-            <select
-              id={`${id}-expiry`}
-              className={vaultSelectClass}
-              value={filters.expiry}
-              onChange={(event) => setFilters({ ...filters, expiry: event.target.value })}
+            <Select
+              value={filters.expiry || "all"}
+              onValueChange={(value) =>
+                setFilters({ ...filters, expiry: value === "all" ? "" : value })
+              }
             >
-              <option value="">Todos os prazos</option>
-              {Object.entries(vaultExpiryLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id={`${id}-expiry`} className="h-11 sm:h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos os prazos</SelectItem>
+                {Object.entries(vaultExpiryLabels).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="grid gap-2">
             <Label htmlFor={`${id}-tag`}>Tag</Label>
@@ -521,22 +594,28 @@ function VaultPanelContent({
   const [pageSize, setPageSize] = useState<number>(savedPageSize);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<SortState>(null);
-  const [title, setTitle] = useState("");
+  const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [showAudit, setShowAudit] = useState(false);
   const [modal, setModal] = useState<Modal | null>(null);
   const origin = useRef<HTMLElement | null>(null);
+  const handingOffToEditor = useRef(false);
   const section = useRef<HTMLElement>(null);
-  const debouncedTitle = useVaultSearch(title);
+  const debouncedSearch = useVaultSearch(search);
   const debouncedTag = useVaultSearch(filters.tag);
-  const searchPending = title.trim() !== debouncedTitle || filters.tag.trim() !== debouncedTag;
-  const filtersActive = Boolean(title.trim() || Object.values(filters).some(Boolean));
+  const debouncedSubcategory = useVaultSearch(filters.subcategory);
+  const searchPending =
+    search.trim() !== debouncedSearch ||
+    filters.tag.trim() !== debouncedTag ||
+    filters.subcategory.trim() !== debouncedSubcategory;
+  const filtersActive = Boolean(search.trim() || Object.values(filters).some(Boolean));
   const parameters = {
     companyId: scope.companyId ?? filters.company?.id,
     equipmentId: scope.equipmentId ?? filters.equipment?.id,
     ticketId: scope.ticketId,
-    title: debouncedTitle,
+    search: debouncedSearch,
     category: filters.category,
+    subcategory: debouncedSubcategory,
     tag: debouncedTag,
     expiry: filters.expiry,
     sort: sort?.key,
@@ -593,11 +672,11 @@ function VaultPanelContent({
   }
   function openEntry(kind: RowIntent, entry: VaultEntry, trigger: HTMLButtonElement | null) {
     origin.current = trigger;
-    setModal({ kind, entry });
+    setModal({ kind: kind === "edit" ? "authorizeEdit" : kind, entry });
   }
   function clearFilters() {
     setFilters(emptyFilters);
-    setTitle("");
+    setSearch("");
     setPage(1);
   }
 
@@ -645,9 +724,9 @@ function VaultPanelContent({
     entries.error instanceof Error && /acesso.*não permitido/i.test(entries.error.message);
   const toolbar = (
     <FilterBar
-      title={title}
-      setTitle={(next) => {
-        setTitle(next);
+      search={search}
+      setSearch={(next) => {
+        setSearch(next);
         setPage(1);
       }}
       filters={filters}
@@ -733,7 +812,14 @@ function VaultPanelContent({
                   toolbar={toolbar}
                   toolbarClassName="basis-full lg:basis-56"
                   columns={entryColumns(effectiveScope, permissions.equipment)}
-                  defaultColumns={["title", "category", "company_id", "equipment_id", "expires_at"]
+                  defaultColumns={[
+                    "title",
+                    "category",
+                    "subcategory",
+                    "company_id",
+                    "equipment_id",
+                    "expires_at",
+                  ]
                     .filter((key) => key !== "company_id" || !effectiveScope.companyId)
                     .filter(
                       (key) =>
@@ -801,14 +887,27 @@ function VaultPanelContent({
           )}
         </Card>
       )}
-      {modal?.kind === "access" && (
+      {(modal?.kind === "access" || modal?.kind === "authorizeEdit") && (
         <VaultAccessDialog
           entry={modal.entry}
-          allowReveal={permissions.reveal}
+          allowReveal={modal.kind === "access" && permissions.reveal}
           ticketId={scope.ticketId}
           onClose={closeModal}
-          restoreFocus={restoreFocus}
+          restoreFocus={(event) => {
+            if (handingOffToEditor.current) {
+              handingOffToEditor.current = false;
+              event.preventDefault();
+            } else restoreFocus(event);
+          }}
           onActivity={refresh}
+          onAuthorizedForEdit={
+            modal.kind === "authorizeEdit"
+              ? (entry) => {
+                  handingOffToEditor.current = true;
+                  setModal({ kind: "edit", entry });
+                }
+              : undefined
+          }
         />
       )}
       {modal && (modal.kind === "create" || modal.kind === "edit") && (

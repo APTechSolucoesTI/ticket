@@ -2755,8 +2755,11 @@ export type Database = {
           equipment_id: string | null;
           title: string;
           category: string;
+          subcategory: string | null;
+          endpoints: Json;
           address: string | null;
           port: number | null;
+          search_text: string;
           tags: string[];
           expires_at: string | null;
           login_ciphertext: string | null;
@@ -2778,8 +2781,11 @@ export type Database = {
           equipment_id?: string | null;
           title: string;
           category: string;
+          subcategory?: string | null;
+          endpoints?: Json;
           address?: string | null;
           port?: number | null;
+          search_text?: never;
           tags?: string[];
           expires_at?: string | null;
           login_ciphertext?: string | null;
@@ -2801,8 +2807,11 @@ export type Database = {
           equipment_id?: string | null;
           title?: string;
           category?: string;
+          subcategory?: string | null;
+          endpoints?: Json;
           address?: string | null;
           port?: number | null;
+          search_text?: never;
           tags?: string[];
           expires_at?: string | null;
           login_ciphertext?: string | null;

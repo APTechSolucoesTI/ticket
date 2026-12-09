@@ -98,6 +98,7 @@ try {
   const listQueries = [];
   const auditQueries = [];
   const optionQueries = [];
+  const syntheticView = "v".repeat(43);
   let delayed;
   let rejectCreate = true;
   let rejectEquipmentSearch = true;
@@ -119,6 +120,7 @@ try {
               equipment_name: "Equipamento de teste",
               title,
               category: "server",
+              subcategory: "IMAP",
               address: null,
               port: null,
               tags: [],
@@ -148,7 +150,45 @@ try {
           ? Object.fromEntries(url.searchParams)
           : route.request().postDataJSON(),
     });
-    if (delayed) await delayed;
+    if (delayed && action !== "close") await delayed;
+    if (action === "open") {
+      if (route.request().postDataJSON().currentPassword !== "synthetic-confirmation") {
+        return route.fulfill({ status: 403, json: { message: "Senha atual inválida." } });
+      }
+      const id = url.pathname.split("/").at(-2);
+      return route.fulfill({
+        json: {
+          viewToken: syntheticView,
+          expiresIn: 300,
+          entry: {
+            id,
+            company_id: "company-id",
+            company_name: "Empresa de teste",
+            equipment_id: null,
+            equipment_name: null,
+            title: id === "entry-id" ? "Servidor de teste" : "Primeira credencial",
+            category: "email",
+            subcategory: "SMTP",
+            address: null,
+            port: null,
+            endpoints: [
+              { label: "Entrada", address: "imap.example.test", port: 993 },
+              { label: "Saída", address: "smtp.example.test", port: 587 },
+            ],
+            tags: [],
+            expires_at: null,
+            has_login: true,
+            has_secret: true,
+            has_notes: false,
+            created_by: "user-id",
+            updated_by: "user-id",
+            created_at: "2026-12-07T00:00:00Z",
+            updated_at: "2026-12-07T00:00:00Z",
+            version: 7,
+          },
+        },
+      });
+    }
     if (action === "entries" && rejectCreate) {
       rejectCreate = false;
       await route.fulfill({
@@ -215,13 +255,20 @@ try {
 
   const button = (name) => page.getByRole("button", { name, exact: true });
   const combobox = (name) => page.getByRole("combobox", { name, exact: true });
+  const selectDialog = (field) =>
+    page.getByRole("dialog", {
+      name: `Selecionar ${field.toLocaleLowerCase("pt-BR")}`,
+      exact: true,
+    });
   async function selectOption(field, option, search) {
     await combobox(field).click();
+    const dropdown = selectDialog(field);
     if (search) {
-      await combobox("Buscar opções").fill(search);
+      await dropdown.getByRole("combobox", { name: "Buscar opções", exact: true }).fill(search);
       await page.clock.runFor(400);
     }
-    await page.getByRole("option", { name: option, exact: true }).click();
+    await dropdown.getByRole("option", { name: option, exact: true }).click();
+    await dropdown.waitFor({ state: "hidden" });
   }
   const secret = page.getByText("Synthetic protected value", { exact: true });
   const password = page.getByLabel("Senha atual da sua conta", { exact: true });
@@ -229,39 +276,58 @@ try {
   const requestBody = {
     version: 7,
     ticketId: "ticket-id",
-    field: "secret",
     currentPassword: "synthetic-confirmation",
   };
+  const disclosureBody = {
+    version: 7,
+    ticketId: "ticket-id",
+    field: "secret",
+    viewToken: syntheticView,
+  };
+  const confirmation = page.getByRole("dialog", { name: "Confirmar acesso à credencial" });
 
-  async function confirm(action) {
-    await button(`${action} Senha / segredo`).click();
-    assert.equal(await password.evaluate((input) => document.activeElement === input), true);
+  async function unlock() {
+    await confirmation.waitFor();
     await password.fill(requestBody.currentPassword);
     await button("Confirmar").click();
   }
+  const disclose = (action) => button(`${action} Senha / segredo`).click();
 
   await button("Abrir credencial").focus();
   await page.keyboard.press("Enter");
-  await dialog.waitFor();
+  await confirmation.waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await button("Revelar Senha / segredo").count(), 0);
   assert.equal(await secret.count(), 0);
   assert.equal(requests.length, 0);
-  await confirm("Revelar");
+  await password.fill("senha incorreta");
+  await button("Confirmar").click();
+  await page.getByRole("alert").filter({ hasText: "Confira a senha atual" }).waitFor();
+  assert.equal(await dialog.count(), 0);
+  await unlock();
+  await dialog.waitFor();
+  await dialog.getByText("smtp.example.test", { exact: true }).waitFor();
+  await dialog.getByText("SMTP", { exact: true }).waitFor();
+  assert.equal(await secret.count(), 0);
+  assert.deepEqual(requests.at(-1), { action: "open", method: "POST", body: requestBody });
+  await disclose("Revelar");
   await secret.waitFor();
-  assert.deepEqual(requests[0], { action: "reveal", method: "POST", body: requestBody });
+  assert.deepEqual(requests.at(-1), { action: "reveal", method: "POST", body: disclosureBody });
   assert.equal(await page.evaluate(() => window.vaultClipboard.length), 0);
   await page.clock.fastForward(30_100);
   await secret.waitFor({ state: "detached" });
 
-  await confirm("Copiar");
-  await password.waitFor({ state: "detached" });
-  assert.deepEqual(requests[1], { action: "copy", method: "POST", body: requestBody });
+  await disclose("Copiar");
+  await page.waitForFunction(() => window.vaultClipboard.length === 1);
+  assert.equal(await password.count(), 0);
+  assert.deepEqual(requests.at(-1), { action: "copy", method: "POST", body: disclosureBody });
   assert.deepEqual(await page.evaluate(() => window.vaultClipboard), ["Synthetic protected value"]);
   assert.equal(await secret.count(), 0);
 
   await page.evaluate(() => {
     window.rejectVaultClipboardOnce = true;
   });
-  await confirm("Copiar");
+  await disclose("Copiar");
   const fallback = button("Copiar agora");
   await fallback.waitFor({ timeout: 1800 });
   const beforeFallback = requests.length;
@@ -274,21 +340,22 @@ try {
   await page.evaluate(() => {
     window.rejectVaultClipboardOnce = true;
   });
-  await confirm("Copiar");
+  await disclose("Copiar");
   await fallback.waitFor();
   await page.clock.fastForward(30_100);
   await fallback.waitFor({ state: "detached" });
 
-  await confirm("Revelar");
+  await disclose("Revelar");
   await secret.waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await secret.waitFor({ state: "detached" });
+  assert.equal(await password.count(), 0);
 
   let release;
   delayed = new Promise((resolve) => {
     release = resolve;
   });
-  await confirm("Copiar");
+  await disclose("Copiar");
   await button("Fechar").click();
   await dialog.waitFor({ state: "detached" });
   await page.clock.fastForward(25);
@@ -302,12 +369,28 @@ try {
   await page.clock.runFor(25);
   assert.equal(await page.evaluate(() => window.vaultClipboard.length), 2);
   assert.equal(await secret.count(), 0);
+  assert.ok(
+    requests.some(
+      (request) => request.action === "close" && request.body.viewToken === syntheticView,
+    ),
+  );
 
+  await button("Abrir credencial").click();
+  await unlock();
+  await dialog.waitFor();
+  await page.clock.fastForward(300_050);
+  await confirmation.getByText(/o acesso expirou/i).waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await secret.count(), 0);
+  await confirmation.getByRole("button", { name: "Cancelar" }).click();
+
+  await button("Abrir credencial").click();
+  await unlock();
+  await dialog.waitFor();
   delayed = new Promise((resolve) => {
     release = resolve;
   });
-  await button("Abrir credencial").click();
-  await confirm("Revelar");
+  await disclose("Revelar");
   await page.evaluate(() => window.clearVaultSession());
   await dialog.waitFor({ state: "detached" });
   const invalidSessionResponse = page.waitForResponse((response) =>
@@ -323,6 +406,10 @@ try {
   const edit = page.getByRole("dialog", { name: "Editar credencial" });
   await edit.getByRole("button", { name: "Maximizar janela" }).waitFor();
   const protectedField = page.getByLabel("Senha / segredo", { exact: true });
+  assert.equal(
+    await page.getByRole("textbox", { name: "Endereço", exact: true }).inputValue(),
+    "legacy.example.test",
+  );
   assert.equal(await protectedField.inputValue(), "");
   assert.equal(await password.count(), 0);
   await page.getByLabel("Título", { exact: true }).fill("Título atualizado");
@@ -368,7 +455,7 @@ try {
     if (width < 640) {
       assert.ok(create.height >= 44);
       const search = await page
-        .getByRole("textbox", { name: "Buscar credenciais por título" })
+        .getByRole("textbox", { name: "Buscar credenciais por título, subcategoria ou endpoint" })
         .boundingBox();
       assert.ok(search && search.width >= 224, "mobile search leaves room for the placeholder");
       await button("Mais ações para Primeira credencial").click();
@@ -390,16 +477,37 @@ try {
     page: "2",
     pageSize: "10",
   });
-  await page.getByRole("textbox", { name: "Buscar credenciais por título" }).fill("Primeira");
+  await page
+    .getByRole("textbox", { name: "Buscar credenciais por título, subcategoria ou endpoint" })
+    .fill("smtp.example.test");
   await page.clock.runFor(400);
   await page.getByRole("table").getByText("Primeira credencial", { exact: true }).waitFor();
   assert.deepEqual(listQueries.at(-1), {
     companyId: "company-id",
     ticketId: "ticket-id",
-    title: "Primeira",
+    search: "smtp.example.test",
     page: "1",
     pageSize: "10",
   });
+  await button("Filtros").click();
+  await page.getByLabel("Subcategoria", { exact: true }).fill("IMAP");
+  await page.clock.runFor(400);
+  await page.waitForFunction(() => !document.body.innerText.includes("Atualizando credenciais…"));
+  assert.equal(listQueries.at(-1).subcategory, "IMAP");
+  await page.keyboard.press("Escape");
+  await button("Editar Primeira credencial").click();
+  await confirmation.waitFor();
+  assert.equal(await edit.count(), 0);
+  await unlock();
+  await edit.waitFor();
+  const subcategory = edit.getByLabel("Subcategoria", { exact: true });
+  assert.equal(await subcategory.inputValue(), "SMTP");
+  await selectOption("Categoria", "Rede");
+  assert.equal(await subcategory.inputValue(), "");
+  await selectOption("Categoria", "E-mail");
+  assert.equal(await subcategory.inputValue(), "SMTP");
+  await edit.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
   await button("Auditoria").click();
   await page
     .getByRole("table", { name: "Eventos de auditoria" })
@@ -508,7 +616,18 @@ try {
     .getByText(/mantenha pelo menos uma senha/i)
     .waitFor();
   assert.equal(requests.length, beforeInvalid);
-  await page.getByLabel("Notas", { exact: true }).fill("Nota sintética em substituição");
+  const notes = page.getByLabel("Notas", { exact: true });
+  await notes.focus();
+  await notes.fill("Nota sintética em substituição");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await notes.inputValue(), "••••••••");
+  await page.getByLabel("Título", { exact: true }).focus();
+  assert.equal(await notes.inputValue(), "••••••••");
+  const revealNotes = button("Mostrar Notas");
+  await revealNotes.press("Enter");
+  assert.equal(await notes.inputValue(), "Nota sintética em substituição");
+  await page.getByLabel("Título", { exact: true }).focus();
+  assert.equal(await notes.inputValue(), "••••••••");
   await button("Salvar credencial").click();
   await edit.waitFor({ state: "detached" });
   assert.deepEqual(requests.at(-1).body, {
@@ -521,19 +640,23 @@ try {
 
   await button("Cadastrar teste").click();
   const equipment = combobox("Equipamento");
+  const equipmentOptions = selectDialog("Equipamento");
+  const equipmentSearch = equipmentOptions.getByRole("combobox", { name: "Buscar opções" });
   assert.equal(await equipment.isDisabled(), true);
   await selectOption("Cliente", "Empresa de teste");
   await equipment.click();
-  await combobox("Buscar opções").fill("Sem correspondência");
+  await equipmentSearch.fill("Sem correspondência");
   await page.clock.runFor(400);
-  await page.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
+  await equipmentOptions.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await equipmentOptions.waitFor({ state: "hidden" });
   assert.equal(await equipment.innerText(), "Sem equipamento");
   await equipment.click();
-  await combobox("Buscar opções").fill("Equipamento de teste");
+  await equipmentSearch.fill("Equipamento de teste");
   await page.clock.runFor(400);
-  await button("Tentar novamente").press("Enter");
-  await page.getByRole("option", { name: "Equipamento de teste", exact: true }).click();
+  await equipmentOptions.getByRole("button", { name: "Tentar novamente" }).press("Enter");
+  await equipmentOptions.getByRole("option", { name: "Equipamento de teste", exact: true }).click();
+  await equipmentOptions.waitFor({ state: "hidden" });
   assert.deepEqual(optionQueries.at(-1), {
     companyId: "company-id",
     search: "Equipamento de teste",
@@ -543,11 +666,35 @@ try {
   assert.deepEqual(optionQueries.at(-1), { search: "Outra empresa" });
   assert.equal(await equipment.innerText(), "Sem equipamento");
   await combobox("Categoria").press("ArrowDown");
-  await combobox("Buscar opções").fill("Servidor");
-  await page.getByRole("option", { name: "Servidor", exact: true }).waitFor();
-  await button("Concluir").click();
+  const categoryOptions = selectDialog("Categoria");
+  await categoryOptions.getByRole("combobox", { name: "Buscar opções" }).fill("Servidor");
+  await categoryOptions.getByRole("option", { name: "Servidor", exact: true }).waitFor();
+  await categoryOptions.getByRole("button", { name: "Concluir" }).click();
+  await categoryOptions.waitFor({ state: "hidden" });
   assert.equal(await combobox("Categoria").innerText(), "Servidor");
+  await page.getByLabel("Subcategoria", { exact: true }).fill("Infraestrutura");
+  const address = page.getByRole("textbox", { name: "Endereço", exact: true });
+  const port = page.getByRole("textbox", { name: "Porta", exact: true });
+  const label = page.getByRole("textbox", { name: "Rótulo (opcional)", exact: true });
+  await address.first().fill("ssh.example.test");
+  await port.first().fill("22");
+  await label.first().fill("SSH");
+  await button("Adicionar endereço").click();
+  await address.last().fill("panel.example.test");
+  await port.last().fill("443");
+  await label.last().fill("Painel");
+  await button("Adicionar endereço").click();
+  await address.last().fill("remove.example.test");
+  await button("Remover endereço 3").click();
   await page.getByLabel("Título", { exact: true }).fill("Nova credencial de teste");
+  await protectedField.fill("rascunho sintético");
+  assert.equal(await protectedField.getAttribute("type"), "text");
+  await page.getByLabel("Título", { exact: true }).focus();
+  assert.equal(await protectedField.getAttribute("type"), "password");
+  await button("Mostrar Senha / segredo").click();
+  assert.equal(await protectedField.getAttribute("type"), "text");
+  await button("Ocultar Senha / segredo").click();
+  assert.equal(await protectedField.getAttribute("type"), "password");
   await button("Gerador de senhas").click();
   await button("Preencher senha gerada").click();
   const generated = await protectedField.inputValue();
@@ -584,8 +731,11 @@ try {
       equipmentId: null,
       title: "Nova credencial de teste",
       category: "server",
-      address: null,
-      port: null,
+      subcategory: "Infraestrutura",
+      endpoints: [
+        { label: "SSH", address: "ssh.example.test", port: 22 },
+        { label: "Painel", address: "panel.example.test", port: 443 },
+      ],
       tags: [],
       expiresAt: null,
       secret: generated,

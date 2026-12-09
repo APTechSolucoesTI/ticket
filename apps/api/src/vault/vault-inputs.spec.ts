@@ -2,6 +2,7 @@ import {
   createInput,
   editInput,
   entryListInput,
+  openInput,
   readInput,
 } from './vault-inputs';
 
@@ -45,8 +46,67 @@ describe('vault inputs', () => {
       readInput.safeParse({
         version: 1,
         field: 'notes',
-        currentPassword: 'conta',
+        viewToken: 'A'.repeat(43),
       }).success,
     ).toBe(true);
+    expect(
+      readInput.safeParse({
+        version: 1,
+        field: 'notes',
+        currentPassword: 'conta',
+      }).success,
+    ).toBe(false);
+    expect(
+      openInput.safeParse({ version: 1, currentPassword: 'conta' }).success,
+    ).toBe(true);
+  });
+
+  it('normalizes labeled endpoints and preserves support for legacy fields', () => {
+    expect(
+      editInput.parse({
+        version: 1,
+        subcategory: '  IMAP  ',
+        endpoints: [
+          { address: ' mail.example.test ', label: ' Entrada ', port: 993 },
+          { port: 587 },
+        ],
+      }),
+    ).toMatchObject({
+      subcategory: 'IMAP',
+      endpoints: [
+        { address: 'mail.example.test', label: 'Entrada', port: 993 },
+        { address: null, label: null, port: 587 },
+      ],
+    });
+    expect(
+      editInput.parse({ version: 1, address: 'host', port: 993 }),
+    ).toMatchObject({ address: 'host', port: 993 });
+    expect(
+      editInput.safeParse({ version: 1, endpoints: [{ label: 'Entrada' }] })
+        .success,
+    ).toBe(false);
+    expect(
+      editInput.safeParse({
+        version: 1,
+        endpoints: [{ address: 'host', port: 65536 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      editInput.safeParse({
+        version: 1,
+        endpoints: Array(21).fill({ port: 443 }),
+      }).success,
+    ).toBe(false);
+    expect(
+      entryListInput.parse({
+        search: 'smtp',
+        subcategory: 'SMTP',
+        sort: 'subcategory',
+      }),
+    ).toMatchObject({
+      search: 'smtp',
+      subcategory: 'SMTP',
+      sort: 'subcategory',
+    });
   });
 });

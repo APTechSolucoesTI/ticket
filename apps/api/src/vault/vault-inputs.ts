@@ -35,6 +35,15 @@ const versioned = {
   ticketId: scope.ticketId,
 };
 const currentPassword = z.string().min(1).max(4096);
+const viewToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const port = z.number().int().min(1).max(65535);
+const endpoint = z
+  .strictObject({
+    label: text(80).nullable().default(null),
+    address: text(512).nullable().default(null),
+    port: port.nullable().default(null),
+  })
+  .refine(({ address, port }) => address !== null || port !== null);
 const protectedText = (max: number) =>
   z
     .string()
@@ -46,8 +55,10 @@ const editable = {
   equipmentId: identifier.nullable().optional(),
   title: text(160),
   category: z.enum(vaultCategories),
+  subcategory: text(80).nullable().optional(),
+  endpoints: z.array(endpoint).max(20).optional(),
   address: text(512).nullable().optional(),
-  port: z.number().int().min(1).max(65535).nullable().optional(),
+  port: port.nullable().optional(),
   tags: z.array(text(40)).max(20).optional(),
   expiresAt: z.iso.date().nullable().optional(),
   login: protectedText(2048),
@@ -78,13 +89,18 @@ export const transferInput = z.strictObject({
   equipmentId: identifier.nullable().optional(),
   currentPassword,
 });
-export const readInput = z.strictObject({
+export const openInput = z.strictObject({
+  ...scope,
   ...versioned,
   currentPassword,
+});
+export const closeInput = z.strictObject({ viewToken });
+export const readInput = z.strictObject({
+  ...versioned,
+  viewToken,
   field: z.enum(['login', 'secret', 'notes']),
 });
 
-export const scopedInput = z.strictObject(scope);
 export const optionsInput = z.strictObject({
   ...scope,
   search: text(160).optional(),
@@ -93,13 +109,16 @@ export const entryListInput = z.strictObject({
   ...scope,
   ...paging,
   title: text(160).optional(),
+  search: text(160).optional(),
   category: z.enum(vaultCategories).optional(),
+  subcategory: text(80).optional(),
   tag: text(40).optional(),
   expiry: z.enum(['expired', 'soon', 'valid', 'none']).optional(),
   sort: z
     .enum([
       'title',
       'category',
+      'subcategory',
       'company_id',
       'equipment_id',
       'expires_at',
@@ -124,12 +143,13 @@ export function parseVault<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 
-export type VaultScope = z.output<typeof scopedInput>;
+export type VaultScope = Pick<OptionsInput, keyof typeof scope>;
 export type EntryListInput = z.output<typeof entryListInput>;
 export type OptionsInput = z.output<typeof optionsInput>;
 export type AuditInput = z.output<typeof auditInput>;
 export type CreateInput = z.output<typeof createInput>;
 export type EditInput = z.output<typeof editInput>;
 export type TransferInput = z.output<typeof transferInput>;
+export type OpenInput = z.output<typeof openInput>;
 export type ReadInput = z.output<typeof readInput>;
 export type WriteInput = z.output<typeof writeInput>;

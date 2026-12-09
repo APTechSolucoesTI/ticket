@@ -13,14 +13,15 @@ import {
 import type { AuthenticatedRequest } from '../auth/supabase-auth.guard';
 import {
   auditInput,
+  closeInput,
   createInput,
   editInput,
   entryListInput,
   identifier,
+  openInput,
   optionsInput,
   parseVault,
   readInput,
-  scopedInput,
   transferInput,
   writeInput,
 } from './vault-inputs';
@@ -35,16 +36,33 @@ export class VaultController {
     return this.vault.list(request.auth, parseVault(entryListInput, query));
   }
 
-  @Get('entries/:id')
-  detail(
+  @Post('entries/:id/open')
+  @HttpCode(200)
+  open(
     @Req() request: AuthenticatedRequest,
     @Param('id') id: string,
-    @Query() query: unknown,
+    @Body() body: unknown,
   ) {
-    return this.vault.detail(
+    return this.vault.open(
       request.auth,
       parseVault(identifier, id),
-      parseVault(scopedInput, query),
+      parseVault(openInput, body),
+      request.headers.authorization ?? '',
+    );
+  }
+
+  @Post('entries/:id/close')
+  @HttpCode(204)
+  close(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.vault.close(
+      request.auth,
+      parseVault(identifier, id),
+      parseVault(closeInput, body).viewToken,
+      request.headers.authorization ?? '',
     );
   }
 
@@ -133,6 +151,7 @@ export class VaultController {
       parseVault(identifier, id),
       parseVault(readInput, body),
       'reveal',
+      request.headers.authorization ?? '',
     );
   }
 
@@ -148,6 +167,7 @@ export class VaultController {
       parseVault(identifier, id),
       parseVault(readInput, body),
       'copy',
+      request.headers.authorization ?? '',
     );
   }
 }

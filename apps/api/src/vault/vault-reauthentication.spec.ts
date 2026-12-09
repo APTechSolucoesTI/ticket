@@ -23,7 +23,14 @@ function fixture(allowed: boolean) {
     }),
   };
   const db = { client: { from: jest.fn().mockReturnValue(profiles) } };
-  const redis = { checkRateLimit: jest.fn().mockResolvedValue({ allowed }) };
+  const redis = {
+    client: {
+      eval: jest
+        .fn<Promise<number>, [string, number, string, number, number, string]>()
+        .mockResolvedValue(allowed ? 1 : 0),
+      zrem: jest.fn().mockResolvedValue(1),
+    },
+  };
   const service = new VaultReauthentication(
     db as unknown as SupabaseService,
     redis as unknown as RedisService,
@@ -37,10 +44,17 @@ describe('vault account confirmation', () => {
     await expect(
       service.confirm(context, 'synthetic'),
     ).resolves.toBeUndefined();
-    expect(redis.checkRateLimit).toHaveBeenCalledWith(
-      'vault:reauth:tenant:profile',
+    expect(redis.client.eval).toHaveBeenCalledWith(
+      expect.stringContaining('ZCARD'),
+      1,
+      'vault:reauth-attempts:tenant:profile',
+      900_000,
       8,
-      900,
+      expect.any(String),
+    );
+    expect(redis.client.zrem).toHaveBeenCalledWith(
+      'vault:reauth-attempts:tenant:profile',
+      redis.client.eval.mock.calls[0][5],
     );
     expect(profiles.eq.mock.calls).toEqual([
       ['id', 'profile'],
@@ -51,12 +65,22 @@ describe('vault account confirmation', () => {
     await expect(service.confirm(context, 'invalid')).rejects.toMatchObject({
       status: 403,
     });
+    expect(redis.client.zrem).toHaveBeenCalledTimes(1);
   });
 
   it('rejects further attempts before reading the profile when limited', async () => {
     const { service, db } = fixture(false);
     await expect(service.confirm(context, 'synthetic')).rejects.toMatchObject({
       status: 429,
+    });
+    expect(db.client.from).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the attempt cannot be recorded in Redis', async () => {
+    const { service, redis, db } = fixture(true);
+    redis.client.eval.mockRejectedValueOnce(new Error('Redis unavailable'));
+    await expect(service.confirm(context, 'synthetic')).rejects.toMatchObject({
+      status: 503,
     });
     expect(db.client.from).not.toHaveBeenCalled();
   });
