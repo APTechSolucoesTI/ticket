@@ -17,7 +17,7 @@ import type {
 } from './vault-inputs';
 
 export const metadataColumns =
-  'id,company_id,equipment_id,title,category,address,port,tags,expires_at,has_login,has_secret,has_notes,created_by,updated_by,created_at,updated_at,version';
+  'id,company_id,equipment_id,title,category,subcategory,address,port,endpoints,tags,expires_at,has_login,has_secret,has_notes,created_by,updated_by,created_at,updated_at,version';
 const ciphertextColumns = 'login_ciphertext,secret_ciphertext,notes_ciphertext';
 const auditColumns =
   'id,actor_id,entry_id,company_id,destination_company_id,equipment_id,ticket_id,action,attempted_action,changed_fields,created_at';
@@ -30,8 +30,10 @@ export type VaultEntry = Pick<
   | 'equipment_id'
   | 'title'
   | 'category'
+  | 'subcategory'
   | 'address'
   | 'port'
+  | 'endpoints'
   | 'tags'
   | 'expires_at'
   | 'has_login'
@@ -59,10 +61,7 @@ export type VaultAttempt =
   | 'delete'
   | 'reveal'
   | 'copy';
-export type VaultWrite = Exclude<
-  VaultAttempt,
-  'list' | 'detail' | 'options' | 'audit'
->;
+export type VaultWrite = Exclude<VaultAttempt, 'list' | 'options' | 'audit'>;
 export type VaultPayload = Record<string, Json>;
 export type DeniedReferences = {
   entry_id?: string;
@@ -264,6 +263,10 @@ export class VaultStore {
       query = query.is('equipment_id', null);
     if (input.category) query = query.eq('category', input.category);
     if (input.title) query = query.ilike('title', searchPattern(input.title));
+    if (input.search)
+      query = query.ilike('search_text', searchPattern(input.search));
+    if (input.subcategory)
+      query = query.ilike('subcategory', searchPattern(input.subcategory));
     if (input.tag) {
       const tag = input.tag.replace(/["\\]/g, '\\$&');
       query = query.contains('tags', `{"${tag}"}`);

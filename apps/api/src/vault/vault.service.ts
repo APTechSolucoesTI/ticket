@@ -14,6 +14,7 @@ import type {
   CreateInput,
   EditInput,
   EntryListInput,
+  OpenInput,
   OptionsInput,
   ReadInput,
   TransferInput,
@@ -21,6 +22,7 @@ import type {
   WriteInput,
 } from './vault-inputs';
 import { VaultReauthentication } from './vault-reauthentication';
+import { VaultViewSessions } from './vault-view-sessions';
 import {
   VaultStore,
   hasVaultAccess,
@@ -52,6 +54,8 @@ const metadataFields = {
   equipmentId: 'equipment_id',
   title: 'title',
   category: 'category',
+  subcategory: 'subcategory',
+  endpoints: 'endpoints',
   address: 'address',
   port: 'port',
   tags: 'tags',
@@ -77,6 +81,7 @@ export class VaultService {
     private readonly store: VaultStore,
     private readonly cryptography: VaultCryptography,
     private readonly reauth: VaultReauthentication,
+    private readonly viewSessions: VaultViewSessions,
   ) {}
 
   private async authorized<T>(
@@ -164,12 +169,43 @@ export class VaultService {
     return this.authorized(auth, 'list', () => this.store.list(auth, input));
   }
 
-  detail(auth: AuthContext, id: string, scope: VaultScope) {
+  open(auth: AuthContext, id: string, input: OpenInput, authorization: string) {
     return this.authorized(auth, 'detail', async (refs) => {
-      const entry = await this.scopedEntry(auth, id, scope, refs);
+      const entry = await this.scopedEntry(
+        auth,
+        id,
+        input,
+        refs,
+        input.version,
+      );
+      await this.reauth.confirm(auth, input.currentPassword);
+      await this.store.apply(
+        auth,
+        'detail',
+        id,
+        input.version,
+        {},
+        input.ticketId,
+      );
       const [result] = await this.store.withNames(auth, [entry]);
-      return result;
+      const view = await this.viewSessions.create(
+        auth,
+        authorization,
+        id,
+        entry.version,
+        input.ticketId,
+      );
+      return { entry: result, ...view };
     });
+  }
+
+  close(
+    auth: AuthContext,
+    id: string,
+    viewToken: string,
+    authorization: string,
+  ) {
+    return this.viewSessions.close(auth, authorization, id, viewToken);
   }
 
   options(auth: AuthContext, input: OptionsInput) {
@@ -330,6 +366,7 @@ export class VaultService {
     id: string,
     input: ReadInput,
     action: 'reveal' | 'copy',
+    authorization: string,
   ) {
     return this.authorized(auth, action, async (refs) => {
       const entry = await this.scopedEntry(
@@ -339,7 +376,7 @@ export class VaultService {
         refs,
         input.version,
       );
-      await this.reauth.confirm(auth, input.currentPassword);
+      await this.viewSessions.assertActive(auth, authorization, id, input);
       const ciphertexts = await this.store.getCiphertexts(auth, entry);
       const envelope = ciphertexts[`${input.field}_ciphertext`];
       if (!envelope)
@@ -353,6 +390,7 @@ export class VaultService {
         { field: input.field },
         input.ticketId,
       );
+      await this.viewSessions.assertActive(auth, authorization, id, input);
       return { value };
     });
   }

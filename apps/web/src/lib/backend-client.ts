@@ -5,6 +5,15 @@
 // mesmo JWT_SECRET, sem chamar o GoTrue).
 import { getToken, handleSessionResponse } from "@/lib/session";
 
+export class BackendHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   if (!token) throw new Error("Sessão expirada - faça login novamente.");
@@ -21,8 +30,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const message = (
       body && typeof body === "object" && "message" in body ? body.message : null
     ) as string | string[] | null;
-    throw new Error(
+    throw new BackendHttpError(
       Array.isArray(message) ? message.join(", ") : (message ?? `Erro ${res.status}`),
+      res.status,
     );
   }
   return body as T;

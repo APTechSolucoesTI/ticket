@@ -50,6 +50,8 @@ const fields: Record<string, string> = {
   ...vaultFieldLabels,
   title: "Título",
   category: "Categoria",
+  subcategory: "Subcategoria",
+  endpoints: "Endereços e portas",
   address: "Endereço",
   port: "Porta",
   tags: "Tags",

@@ -52,9 +52,9 @@ reset role;
 
 create function pg_temp.apply_vault(action text, version integer, payload jsonb, ticket uuid default null,
   actor uuid default 'db200000-0000-4000-8000-000000000001', tenant uuid default 'db100000-0000-4000-8000-000000000001',
-  session_version integer default 0)
+  session_version integer default 0, entry_id uuid default 'db500000-0000-4000-8000-000000000001')
 returns void language sql as $$
-  select apticket.vault_apply(tenant, actor, action, 'db500000-0000-4000-8000-000000000001', version, payload, ticket, session_version);
+  select apticket.vault_apply(tenant, actor, action, entry_id, version, payload, ticket, session_version);
 $$;
 
 set local role service_role;
@@ -93,13 +93,39 @@ select throws_ok($$select pg_temp.apply_vault('copy', 1, '{"field":"notes"}')$$,
 select lives_ok($$select pg_temp.apply_vault('reveal', 1, '{"field":"secret"}')$$, 'reveal records an audit event for the current version');
 select is((select changed_fields from apticket.vault_audit where action = 'reveal' and entry_id = 'db500000-0000-4000-8000-000000000001'),
   array['secret'], 'reveal event contains the field name without its value');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}', actor => 'db200000-0000-4000-8000-000000000003')$$,
+  '42501', null, 'viewing detail requires vault view permission');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}', 'db600000-0000-4000-8000-000000000002')$$,
+  '42501', null, 'detail refuses the ticket of another client');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}', session_version => 7)$$,
+  '42501', null, 'detail requires the current actor session version');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}', actor => 'db200000-0000-4000-8000-000000000002',
+  tenant => 'db100000-0000-4000-8000-000000000002')$$, 'P0002', null, 'detail cannot find an entry from another tenant');
+select throws_ok($$select pg_temp.apply_vault('detail', 2, '{}')$$, '40001', null, 'detail needs the current entry version');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{"field":"secret"}')$$, '22023', null, 'detail accepts only an empty payload');
 
 reset role;
 insert into apticket.user_permissions (tenant_id, user_id, permission_id, granted)
+select 'db100000-0000-4000-8000-000000000001', 'db200000-0000-4000-8000-000000000003', id, true
+from apticket.permissions where module = 'cofre_senhas' and action = 'view';
+set local role service_role;
+select lives_ok($$select pg_temp.apply_vault('detail', 1, '{}', 'db600000-0000-4000-8000-000000000001',
+  actor => 'db200000-0000-4000-8000-000000000003')$$, 'vault view alone can record a detail view');
+select ok((select changed_fields = '{}'::text[] and attempted_action is null
+  and actor_id = 'db200000-0000-4000-8000-000000000003' and ticket_id = 'db600000-0000-4000-8000-000000000001'
+  from apticket.vault_audit where action = 'detail' and entry_id = 'db500000-0000-4000-8000-000000000001'),
+  'detail audit records the actor and verified ticket without a changed field');
+select ok((select version = 1 and updated_at = created_at
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000001'),
+  'viewing detail leaves the entry version and modification time unchanged');
+reset role;
+insert into apticket.user_permissions (tenant_id, user_id, permission_id, granted)
 select 'db100000-0000-4000-8000-000000000001', 'db200000-0000-4000-8000-000000000003', id, module = 'cofre_senhas'
-from apticket.permissions where (module = 'cofre_senhas' and action in ('view','reveal'))
+from apticket.permissions where (module = 'cofre_senhas' and action = 'reveal')
   or (module = 'equipamentos' and action = 'view');
 set local role service_role;
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}', actor => 'db200000-0000-4000-8000-000000000003')$$,
+  '42501', null, 'detail respects an individual denial of equipment view');
 select throws_ok($$select pg_temp.apply_vault('reveal', 1, '{"field":"secret"}', actor => 'db200000-0000-4000-8000-000000000003')$$,
   '42501', null, 'individual equipment denial applies to an otherwise authorized reveal');
 select throws_ok($$select pg_temp.apply_vault('edit', 1, '{"title":"Cross tenant"}', actor => 'db200000-0000-4000-8000-000000000002', tenant => 'db100000-0000-4000-8000-000000000002')$$,
@@ -114,13 +140,14 @@ select throws_ok($$update apticket.equipments set company_id='db300000-0000-4000
 
 create function pg_temp.fail_vault_audit() returns trigger language plpgsql as $$
 begin
-  if new.action in ('edit','copy') then raise exception 'audit unavailable'; end if;
+  if new.action in ('edit','copy','detail') then raise exception 'audit unavailable'; end if;
   return new;
 end $$;
 create trigger fail_vault_audit before insert on apticket.vault_audit for each row execute function pg_temp.fail_vault_audit();
 set local role service_role;
 select throws_ok($$select pg_temp.apply_vault('edit', 1, '{"title":"Changed"}')$$, 'P0001', 'audit unavailable', 'failed audit aborts modification');
 select throws_ok($$select pg_temp.apply_vault('copy', 1, '{"field":"secret"}')$$, 'P0001', 'audit unavailable', 'failed audit aborts release approval');
+select throws_ok($$select pg_temp.apply_vault('detail', 1, '{}')$$, 'P0001', 'audit unavailable', 'failed audit aborts detail approval');
 select ok((select version = 1 and title = 'Firewall' from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000001'),
   'entry title and version survive failed audit');
 reset role;
@@ -168,8 +195,10 @@ select is((select company_id from apticket.vault_audit where action = 'delete' a
 set local role service_role;
 select lives_ok($$select apticket.vault_apply('db100000-0000-4000-8000-000000000002', 'db200000-0000-4000-8000-000000000002',
   'create', 'db500000-0000-4000-8000-000000000002', null,
-  '{"company_id":"db300000-0000-4000-8000-000000000003","title":"Database","category":"database","notes_ciphertext":"v1.k2027.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCA.Yw"}', null, 0)$$,
+  '{"company_id":"db300000-0000-4000-8000-000000000003","title":"Database","category":"database","address":"db-old.example.test","notes_ciphertext":"v1.k2027.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCA.Yw"}', null, 0)$$,
   'the other tenant can store a credential containing only a protected note');
+select is((select endpoints from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  '[{"address":"db-old.example.test","port":null}]'::jsonb, 'legacy create stores the address as the first endpoint');
 select lives_ok($$select apticket.vault_apply('db100000-0000-4000-8000-000000000002', 'db200000-0000-4000-8000-000000000002',
   'edit', 'db500000-0000-4000-8000-000000000002', 1,
   '{"title":"Database maintenance","tags":["DB","night"],"port":5432,"expires_at":"2027-12-03"}', null, 0)$$,
@@ -178,7 +207,67 @@ select ok((select version = 2 and title = 'Database maintenance' and tags = arra
   and expires_at = '2027-12-03' and notes_ciphertext = 'v1.k2027.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCA.Yw'
   from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'), 'partial edits advance version and preserve the encrypted note');
 select is((select changed_fields from apticket.vault_audit where action = 'edit' and entry_id = 'db500000-0000-4000-8000-000000000002'),
-  array['expires_at','port','tags','title'], 'edit audit contains the names of modified metadata');
+  array['endpoints','expires_at','port','tags','title'], 'legacy edit audits the endpoint and changed fields by name');
+reset role;
+
+create function pg_temp.edit_other_vault(version integer, payload jsonb)
+returns void language sql as $$
+  select pg_temp.apply_vault('edit', version, payload, actor => 'db200000-0000-4000-8000-000000000002',
+    tenant => 'db100000-0000-4000-8000-000000000002', entry_id => 'db500000-0000-4000-8000-000000000002');
+$$;
+set local role service_role;
+select is((select endpoints from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  '[{"address":"db-old.example.test","port":5432}]'::jsonb, 'legacy edit updates the original endpoint rather than appending one');
+select lives_ok($$select pg_temp.edit_other_vault(2, '{
+  "subcategory":"Réplicas", "address":"ignored.example.test", "port":1,
+  "endpoints":[{"label":"Primário","address":"primary-db.example.test"},{"label":"Reserva","address":"backup-db.example.test","port":6543}]
+}')$$, 'canonical endpoint edits take precedence over legacy values');
+select ok((select address = 'primary-db.example.test' and port is null and subcategory = 'Réplicas'
+  and endpoints = '[{"label":"Primário","address":"primary-db.example.test"},{"label":"Reserva","address":"backup-db.example.test","port":6543}]'::jsonb
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  'canonical endpoint edits preserve order, labels and partial pairs and mirror the first pair');
+select ok((select search_text ilike '%database maintenance%' and search_text ilike '%Réplicas%'
+  and search_text ilike '%reserva%' and search_text ilike '%backup-db.example.test%' and search_text ilike '%6543%'
+  and search_text not ilike '%v1.k2027%' and search_text not ilike '%ignored.example.test%'
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  'search includes title, subcategory and all endpoint metadata while excluding protected and ignored input');
+select is((select count(*) from apticket.vault_audit where action = 'edit' and entry_id = 'db500000-0000-4000-8000-000000000002'
+  and changed_fields = array['address','endpoints','port','subcategory']), 1::bigint, 'canonical edit audits field names without field values');
+select lives_ok($$select pg_temp.edit_other_vault(3, '{"address":"new.example.test","port":443}')$$,
+  'a legacy edit can still write both first-pair fields');
+select is((select endpoints from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  '[{"label":"Primário","address":"new.example.test","port":443},{"label":"Reserva","address":"backup-db.example.test","port":6543}]'::jsonb,
+  'legacy edits preserve the first label and every following endpoint');
+select lives_ok($$select pg_temp.edit_other_vault(4, '{"address":null,"port":null}')$$, 'clearing the legacy pair removes only the first endpoint');
+select ok((select version = 5 and address = 'backup-db.example.test' and port = 6543
+  and endpoints = '[{"label":"Reserva","address":"backup-db.example.test","port":6543}]'::jsonb
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  'after clearing the first pair the next endpoint becomes the legacy mirror');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":null}')$$, '22023', 'vault_invalid_payload', 'endpoints cannot be null');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"address":"host","extra":"forbidden"}]}')$$,
+  '22023', 'vault_invalid_payload', 'endpoint objects reject unknown keys');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"label":"Sem IP","address":null}]}')$$,
+  '22023', 'vault_invalid_payload', 'endpoint objects require an address or port');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"address":"\t "},{"port":22}]}')$$,
+  '22023', 'vault_invalid_payload', 'blank addresses are invalid');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"label":"\n ","port":22}]}')$$,
+  '22023', 'vault_invalid_payload', 'blank endpoint labels are invalid');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"port":22.5}]}')$$,
+  '22023', 'vault_invalid_payload', 'endpoint ports must be integers');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"port":65536}]}')$$,
+  '22023', 'vault_invalid_payload', 'endpoint ports cannot exceed 65535');
+select throws_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[{"port":"443"}]}')$$,
+  '22023', 'vault_invalid_payload', 'endpoint ports must be JSON numbers');
+select throws_ok($$select pg_temp.edit_other_vault(5, jsonb_build_object('endpoints',
+  (select jsonb_agg(jsonb_build_object('port', port)) from generate_series(1, 21) port)))$$,
+  '22023', 'vault_invalid_payload', 'at most twenty endpoints can be stored');
+select throws_ok($$select pg_temp.edit_other_vault(5, jsonb_build_object('subcategory', repeat('a', 81)))$$,
+  '23514', 'vault_integrity_violation', 'too-long subcategory raises the redacted integrity message');
+select lives_ok($$select pg_temp.edit_other_vault(5, '{"endpoints":[],"subcategory":null}')$$,
+  'a canonical edit can clear the endpoints and subcategory');
+select ok((select address is null and port is null and subcategory is null and endpoints = '[]'::jsonb
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000002'),
+  'clearing canonical metadata clears both legacy columns as well');
 reset role;
 
 select * from finish();

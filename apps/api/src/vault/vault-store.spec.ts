@@ -61,6 +61,25 @@ describe('vault persistence queries', () => {
     );
   });
 
+  it('searches the metadata projection and filters subcategory for the authorized tenant', async () => {
+    const { store, requests } = fixture();
+    await store.list(
+      auth,
+      entryListInput.parse({
+        search: 'smtp_%',
+        category: 'email',
+        subcategory: 'Envio',
+      }),
+    );
+    const query = requests[0].searchParams;
+    expect(query.get('tenant_id')).toBe('eq.tenant');
+    expect(query.get('category')).toBe('eq.email');
+    expect(query.get('search_text')).toBe('ilike.%smtp\\_\\%%');
+    expect(query.get('subcategory')).toBe('ilike.%Envio%');
+    expect(query.get('select')).toContain('endpoints');
+    expect(query.get('select')).not.toContain('search_text');
+  });
+
   it('returns the last valid page when a deletion invalidates the current one', async () => {
     const { store, requests } = fixture((url) =>
       url.searchParams.get('offset') === '20'

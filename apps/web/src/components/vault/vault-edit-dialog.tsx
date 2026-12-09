@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { KeyRound } from "lucide-react";
-import { useId, useState, type ComponentProps } from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import { KeyRound, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState, type ComponentProps } from "react";
+import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { backendClient } from "@/lib/backend-client";
 import { cn } from "@/lib/utils";
 import { useVaultAction } from "./use-vault-action";
@@ -37,14 +36,19 @@ import {
   protectedUpdate,
   vaultCategories,
   vaultCurrentPasswordMax,
+  vaultEndpointLimit,
+  vaultEntryEndpoints,
   vaultErrorMessage,
   vaultFieldLabels,
   vaultFields,
+  vaultSubcategorySuggestions,
   type VaultCharacterGroup,
+  type VaultEndpoint,
   type VaultEntry,
   type VaultOption,
   type VaultScope,
 } from "./vault-model";
+import { VaultProtectedInput, VaultProtectedTextarea } from "./vault-protected-input";
 
 const tagsFrom = (value: string) => [
   ...new Set(
@@ -55,17 +59,30 @@ const tagsFrom = (value: string) => [
   ),
 ];
 
+const emptyEndpoint = { label: "", address: "", port: "" };
+const endpointSchema = z
+  .object({
+    label: z.string().trim().max(80, "Use até 80 caracteres no rótulo."),
+    address: z.string().trim().max(512, "Use até 512 caracteres no endereço."),
+    port: z
+      .string()
+      .trim()
+      .refine(
+        (value) =>
+          value === "" || (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535),
+        "Informe uma porta entre 1 e 65535.",
+      ),
+  })
+  .refine(({ label, address, port }) => !label || !!address || !!port, {
+    path: ["address"],
+    message: "Informe um endereço ou uma porta.",
+  });
+
 const editSchema = z.object({
   title: z.string().trim().min(1, "Informe o título.").max(160),
   category: z.enum(vaultCategoriesKeys()),
-  address: z.string().trim().max(512),
-  port: z
-    .string()
-    .refine(
-      (value) =>
-        value === "" || (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535),
-      "Informe uma porta entre 1 e 65535.",
-    ),
+  subcategory: z.string().trim().max(80, "Use até 80 caracteres na subcategoria."),
+  endpoints: z.array(endpointSchema).max(vaultEndpointLimit),
   tags: z.string().refine((value) => {
     const tags = tagsFrom(value);
     return tags.length <= 20 && tags.every((tag) => tag.length <= 40);
@@ -95,12 +112,26 @@ type VaultEditDraft = z.infer<typeof editSchema>;
 type Metadata = {
   title: string;
   category: VaultEditDraft["category"];
-  address: string | null;
-  port: number | null;
+  subcategory: string | null;
+  endpoints: VaultEndpoint[];
   tags: string[];
   expiresAt: string | null;
   equipmentId: string | null;
 };
+
+function sameEndpoints(previous: VaultEndpoint[], next: VaultEndpoint[]) {
+  return (
+    previous.length === next.length &&
+    previous.every((item, index) => {
+      const endpoint = next[index];
+      return (
+        item.label === endpoint.label &&
+        item.address === endpoint.address &&
+        item.port === endpoint.port
+      );
+    })
+  );
+}
 type EditProps = {
   entry?: VaultEntry;
   scope: VaultScope;
@@ -231,19 +262,37 @@ function VaultEntryText({
   label,
   error,
   className,
+  type,
+  protectedField = false,
+  description,
   ...props
-}: ComponentProps<typeof Input> & { label: string; error?: string }) {
+}: ComponentProps<typeof Input> & {
+  label: string;
+  error?: string;
+  protectedField?: boolean;
+  description?: string;
+}) {
   const id = useId();
+  const inputProps = {
+    ...props,
+    id,
+    className: vaultInputClass,
+    "aria-invalid": !!error,
+    "aria-describedby": error ? `${id}-error` : description ? `${id}-description` : undefined,
+  };
   return (
     <div className={cn("grid content-start gap-2", className)}>
       <Label htmlFor={id}>{label}</Label>
-      <Input
-        {...props}
-        id={id}
-        className={vaultInputClass}
-        aria-invalid={!!error}
-        aria-describedby={error ? `${id}-error` : undefined}
-      />
+      {protectedField ? (
+        <VaultProtectedInput {...inputProps} label={label} />
+      ) : (
+        <Input {...inputProps} type={type} />
+      )}
+      {description && !error && (
+        <p id={`${id}-description`} className="text-xs text-muted-foreground">
+          {description}
+        </p>
+      )}
       {error && (
         <p id={`${id}-error`} className="text-xs text-destructive">
           {error}
@@ -276,13 +325,22 @@ export function VaultEditDialog({
       : null,
   );
   const companyId = entry?.company_id ?? scope.companyId ?? company?.id;
+  const currentEndpoints = entry ? vaultEntryEndpoints(entry) : [];
+  const addEndpointButton = useRef<HTMLButtonElement>(null);
+  const subcategoryDrafts = useRef(new Map<string, string>());
   const form = useForm<VaultEditDraft>({
     resolver: zodResolver(editSchema),
     defaultValues: {
       title: entry?.title ?? "",
       category: entry?.category ?? "other",
-      address: entry?.address ?? "",
-      port: entry?.port?.toString() ?? "",
+      subcategory: entry?.subcategory ?? "",
+      endpoints: currentEndpoints.length
+        ? currentEndpoints.map(({ label, address, port }) => ({
+            label: label ?? "",
+            address: address ?? "",
+            port: port?.toString() ?? "",
+          }))
+        : [emptyEndpoint],
       tags: entry?.tags.join(", ") ?? "",
       expiresAt: entry?.expires_at?.slice(0, 10) ?? "",
       login: "",
@@ -292,9 +350,17 @@ export function VaultEditDialog({
       currentPassword: "",
     },
   });
-  const [login, secret, notes, removals] = useWatch({
+  const {
+    fields: endpoints,
+    append: addEndpoint,
+    remove: removeEndpoint,
+  } = useFieldArray({
     control: form.control,
-    name: ["login", "secret", "notes", "removals"],
+    name: "endpoints",
+  });
+  const [login, secret, notes, removals, category] = useWatch({
+    control: form.control,
+    name: ["login", "secret", "notes", "removals", "category"],
   });
   const requiresPassword =
     !entry ||
@@ -331,8 +397,14 @@ export function VaultEditDialog({
     const data: Metadata = {
       title: draft.title,
       category: draft.category,
-      address: draft.address || null,
-      port: draft.port ? Number(draft.port) : null,
+      subcategory: draft.subcategory || null,
+      endpoints: draft.endpoints
+        .filter(({ address, port }) => address || port)
+        .map(({ label, address, port }) => ({
+          label: label || null,
+          address: address || null,
+          port: port ? Number(port) : null,
+        })),
       tags: tagsFrom(draft.tags),
       expiresAt: draft.expiresAt || null,
       equipmentId: entry
@@ -343,8 +415,9 @@ export function VaultEditDialog({
       ? {
           title: data.title === entry.title ? undefined : data.title,
           category: data.category === entry.category ? undefined : data.category,
-          address: data.address === entry.address ? undefined : data.address,
-          port: data.port === entry.port ? undefined : data.port,
+          subcategory:
+            data.subcategory === (entry.subcategory ?? null) ? undefined : data.subcategory,
+          endpoints: sameEndpoints(currentEndpoints, data.endpoints) ? undefined : data.endpoints,
           tags: JSON.stringify(data.tags) === JSON.stringify(entry.tags) ? undefined : data.tags,
           expiresAt:
             data.expiresAt === (entry.expires_at?.slice(0, 10) ?? null)
@@ -478,7 +551,7 @@ export function VaultEditDialog({
               )
             )}
           </VaultFieldset>
-          <VaultFieldset label="Identificação" className="sm:grid-cols-2 lg:grid-cols-4">
+          <VaultFieldset label="Identificação" className="sm:grid-cols-2 lg:grid-cols-6">
             <VaultEntryText
               label="Título"
               className="lg:col-span-2"
@@ -494,7 +567,19 @@ export function VaultEditDialog({
                 control={form.control}
                 name="category"
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange} disabled={action.busy}>
+                  <Select
+                    value={field.value}
+                    disabled={action.busy}
+                    onValueChange={(value) => {
+                      if (value === field.value) return;
+                      subcategoryDrafts.current.set(field.value, form.getValues("subcategory"));
+                      field.onChange(value);
+                      form.setValue("subcategory", subcategoryDrafts.current.get(value) ?? "", {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    }}
+                  >
                     <SelectTrigger
                       id={`${id}-category`}
                       ref={field.ref}
@@ -514,24 +599,26 @@ export function VaultEditDialog({
                 )}
               />
             </div>
-            <VaultEntryText
-              label="Endereço"
-              className="lg:col-span-3"
-              autoComplete="off"
-              maxLength={512}
-              error={errors.address?.message}
-              {...form.register("address")}
-            />
-            <VaultEntryText
-              label="Porta"
-              inputMode="numeric"
-              maxLength={5}
-              error={errors.port?.message}
-              {...form.register("port")}
-            />
+            <div className="sm:col-span-2">
+              <VaultEntryText
+                label="Subcategoria"
+                description="Escolha uma sugestão ou digite uma subcategoria."
+                list={`${id}-subcategory-list`}
+                autoComplete="off"
+                maxLength={80}
+                error={errors.subcategory?.message}
+                disabled={action.busy}
+                {...form.register("subcategory")}
+              />
+              <datalist id={`${id}-subcategory-list`}>
+                {vaultSubcategorySuggestions[category].map((suggestion) => (
+                  <option key={suggestion} value={suggestion} />
+                ))}
+              </datalist>
+            </div>
             <VaultEntryText
               label="Tags (separadas por vírgula)"
-              className="lg:col-span-2"
+              className="lg:col-span-4"
               autoComplete="off"
               maxLength={840}
               error={errors.tags?.message}
@@ -545,6 +632,80 @@ export function VaultEditDialog({
               {...form.register("expiresAt")}
             />
           </VaultFieldset>
+          <VaultFieldset label="Endereços e portas">
+            {endpoints.map((endpoint, index) => {
+              const rowErrors = errors.endpoints?.[index];
+              return (
+                <div
+                  key={endpoint.id}
+                  role="group"
+                  aria-label={`Endereço ${index + 1}`}
+                  className="grid grid-cols-[minmax(0,1fr)_5rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_minmax(0,0.75fr)_auto] sm:gap-3"
+                >
+                  <VaultEntryText
+                    label="Endereço"
+                    autoComplete="off"
+                    maxLength={512}
+                    disabled={action.busy}
+                    error={rowErrors?.address?.message}
+                    {...form.register(`endpoints.${index}.address`)}
+                  />
+                  <VaultEntryText
+                    label="Porta"
+                    inputMode="numeric"
+                    maxLength={5}
+                    disabled={action.busy}
+                    error={rowErrors?.port?.message}
+                    {...form.register(`endpoints.${index}.port`)}
+                  />
+                  <div className="col-span-2 flex items-start gap-2 sm:contents">
+                    <VaultEntryText
+                      label="Rótulo (opcional)"
+                      className="min-w-0 flex-1"
+                      autoComplete="off"
+                      maxLength={80}
+                      disabled={action.busy}
+                      error={rowErrors?.label?.message}
+                      {...form.register(`endpoints.${index}.label`)}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="mt-5 size-11 text-destructive sm:size-9"
+                      aria-label={`Remover endereço ${index + 1}`}
+                      title={`Remover endereço ${index + 1}`}
+                      disabled={action.busy}
+                      onClick={() => {
+                        if (endpoints.length === 1) addEndpointButton.current?.focus();
+                        else {
+                          const next = index === endpoints.length - 1 ? index - 1 : index + 1;
+                          form.setFocus(`endpoints.${next}.address`);
+                        }
+                        removeEndpoint(index);
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              ref={addEndpointButton}
+              className={`justify-self-start ${vaultButtonClass}`}
+              disabled={action.busy || endpoints.length >= vaultEndpointLimit}
+              onClick={() =>
+                addEndpoint(emptyEndpoint, { focusName: `endpoints.${endpoints.length}.address` })
+              }
+            >
+              <Plus aria-hidden="true" />
+              Adicionar endereço
+            </Button>
+          </VaultFieldset>
           <VaultFieldset label="Campos protegidos" className="sm:grid-cols-2">
             {vaultFields.map((field) => {
               const label = vaultFieldLabels[field];
@@ -556,20 +717,34 @@ export function VaultEditDialog({
                   {field === "notes" ? (
                     <div className="grid gap-2">
                       <Label htmlFor={`${id}-notes`}>{label}</Label>
-                      <Textarea
-                        id={`${id}-notes`}
-                        autoComplete="off"
-                        spellCheck={false}
-                        maxLength={12000}
-                        disabled={removals.notes}
-                        aria-invalid={!!errors.notes}
-                        {...form.register("notes")}
+                      <Controller
+                        control={form.control}
+                        name="notes"
+                        render={({ field: notesField }) => (
+                          <VaultProtectedTextarea
+                            {...notesField}
+                            onBlur={() => notesField.onBlur()}
+                            id={`${id}-notes`}
+                            label={label}
+                            autoComplete="off"
+                            spellCheck={false}
+                            maxLength={12000}
+                            disabled={removals.notes}
+                            aria-invalid={!!errors.notes}
+                            aria-describedby={errors.notes ? `${id}-notes-error` : undefined}
+                          />
+                        )}
                       />
+                      {errors.notes && (
+                        <p id={`${id}-notes-error`} className="text-xs text-destructive">
+                          {errors.notes.message}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <VaultEntryText
                       label={label}
-                      type="password"
+                      protectedField
                       autoComplete="new-password"
                       spellCheck={false}
                       maxLength={2048}
@@ -602,7 +777,7 @@ export function VaultEditDialog({
             <VaultEntryText
               label="Senha atual da sua conta"
               className="sm:max-w-sm"
-              type="password"
+              protectedField
               autoComplete="current-password"
               maxLength={vaultCurrentPasswordMax}
               required

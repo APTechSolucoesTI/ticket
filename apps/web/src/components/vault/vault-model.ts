@@ -30,6 +30,18 @@ export const vaultCurrentPasswordMax = 4096;
 export type VaultScope = { companyId?: string; equipmentId?: string; ticketId?: string };
 export type VaultCategory = keyof typeof vaultCategories;
 export type VaultExpiry = keyof typeof vaultExpiryLabels;
+export type VaultEndpoint = { label: string | null; address: string | null; port: number | null };
+export const vaultEndpointLimit = 20;
+export const vaultSubcategorySuggestions: Record<VaultCategory, readonly string[]> = {
+  email: ["Caixa postal", "IMAP", "POP3", "SMTP", "Webmail"],
+  site: ["Administração", "Hospedagem", "Painel", "Domínio"],
+  application: ["Administração", "Licença", "Integração"],
+  server: ["SSH", "Área de trabalho remota", "Virtualização", "Domínio"],
+  network: ["Switch", "Roteador", "Modem", "Access Point", "Wi-Fi", "Firewall", "VPN"],
+  database: ["PostgreSQL", "MySQL", "SQL Server", "MongoDB"],
+  api: ["Token", "Chave de API", "Webhook", "OAuth"],
+  other: [],
+};
 type ProtectedPresence = Record<`has_${VaultField}`, boolean>;
 
 export type VaultEntry = ProtectedPresence & {
@@ -40,8 +52,10 @@ export type VaultEntry = ProtectedPresence & {
   equipment_name: string | null;
   title: string;
   category: VaultCategory;
+  subcategory?: string | null;
   address: string | null;
   port: number | null;
+  endpoints?: VaultEndpoint[];
   tags: string[];
   expires_at: string | null;
   created_by: string;
@@ -50,6 +64,21 @@ export type VaultEntry = ProtectedPresence & {
   updated_at: string;
   version: number;
 };
+
+export function vaultEntryEndpoints(
+  entry: Pick<VaultEntry, "endpoints" | "address" | "port">,
+): VaultEndpoint[] {
+  if (entry.endpoints) {
+    return entry.endpoints.map(({ label, address, port }) => ({
+      label: label ?? null,
+      address: address ?? null,
+      port: port ?? null,
+    }));
+  }
+  return entry.address || entry.port != null
+    ? [{ label: null, address: entry.address, port: entry.port }]
+    : [];
+}
 
 export type VaultOption = { id: string; name: string };
 export type VaultOptions = { companies: VaultOption[]; equipments: VaultOption[] };

@@ -9,6 +9,7 @@ import { VaultCryptography } from './vault-cryptography';
 import type { VaultStore } from './vault-store';
 import { VaultService } from './vault.service';
 import type { VaultReauthentication } from './vault-reauthentication';
+import type { VaultViewSessions } from './vault-view-sessions';
 
 const auth: AuthContext = {
   userId: 'operator',
@@ -34,9 +35,10 @@ const entry = {
 };
 const input = {
   version: 1,
-  currentPassword: 'conta',
+  viewToken: 'v'.repeat(43),
   field: 'secret',
 } as const;
+const authorization = 'Bearer fixture-access-session';
 
 function fixture() {
   const crypto = new VaultCryptography(
@@ -57,23 +59,82 @@ function fixture() {
     apply: jest.fn().mockResolvedValue(undefined),
     deny: jest.fn().mockResolvedValue(undefined),
     resolveScope: jest.fn().mockResolvedValue({ companyId: entry.company_id }),
+    withNames: jest.fn().mockResolvedValue([entry]),
   };
   const reauth = { confirm: jest.fn().mockResolvedValue(undefined) };
+  const views = {
+    create: jest
+      .fn()
+      .mockResolvedValue({ viewToken: input.viewToken, expiresIn: 300 }),
+    assertActive: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new VaultService(
     store as unknown as VaultStore,
     crypto,
     reauth as unknown as VaultReauthentication,
+    views as unknown as VaultViewSessions,
   );
-  return { store, reauth, service };
+  return { store, reauth, views, service };
 }
 
 describe('credential disclosure', () => {
-  it('confirms the account and returns content after the versioned audit', async () => {
+  it('confirms the account before returning details and a view session, including for view-only users', async () => {
     const { service, store, reauth } = fixture();
+    const viewer = {
+      ...auth,
+      permissions: auth.permissions.filter(
+        (permission) => permission.action !== 'reveal',
+      ),
+    };
     await expect(
-      service.disclose(auth, entry.id, input, 'copy'),
+      service.open(
+        viewer,
+        entry.id,
+        { version: 1, currentPassword: 'conta' },
+        authorization,
+      ),
+    ).resolves.toEqual({ entry, viewToken: input.viewToken, expiresIn: 300 });
+    expect(reauth.confirm).toHaveBeenCalledWith(viewer, 'conta');
+    expect(store.apply).toHaveBeenCalledWith(
+      viewer,
+      'detail',
+      entry.id,
+      1,
+      {},
+      undefined,
+    );
+    expect(store.getCiphertexts).not.toHaveBeenCalled();
+  });
+
+  it('does not issue a session or fetch display names for an incorrect password', async () => {
+    const { service, store, reauth, views } = fixture();
+    reauth.confirm.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.open(
+        auth,
+        entry.id,
+        { version: 1, currentPassword: 'incorreta' },
+        authorization,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(views.create).not.toHaveBeenCalled();
+    expect(store.withNames).not.toHaveBeenCalled();
+    expect(store.apply).not.toHaveBeenCalled();
+  });
+
+  it('reuses the view session and only returns protected content after the versioned audit', async () => {
+    const { service, store, reauth, views } = fixture();
+    await expect(
+      service.disclose(auth, entry.id, input, 'copy', authorization),
     ).resolves.toEqual({ value: 'segredo' });
-    expect(reauth.confirm).toHaveBeenCalledWith(auth, 'conta');
+    expect(reauth.confirm).not.toHaveBeenCalled();
+    expect(views.assertActive).toHaveBeenCalledWith(
+      auth,
+      authorization,
+      entry.id,
+      input,
+    );
     expect(store.apply).toHaveBeenCalledWith(
       auth,
       'copy',
@@ -91,7 +152,7 @@ describe('credential disclosure', () => {
       permissions: [{ module: 'cofre_senhas', action: 'view' }],
     };
     await expect(
-      service.disclose(denied, entry.id, input, 'reveal'),
+      service.disclose(denied, entry.id, input, 'reveal', authorization),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(store.deny).toHaveBeenCalledWith(denied, 'reveal', {});
     expect(store.getCiphertexts).not.toHaveBeenCalled();
@@ -102,7 +163,7 @@ describe('credential disclosure', () => {
     const { service, store } = fixture();
     store.apply.mockRejectedValue(new ConflictException('Registro alterado.'));
     await expect(
-      service.disclose(auth, entry.id, input, 'reveal'),
+      service.disclose(auth, entry.id, input, 'reveal', authorization),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
@@ -110,7 +171,7 @@ describe('credential disclosure', () => {
     const { service, store } = fixture();
     store.apply.mockRejectedValue(new ServiceUnavailableException());
     await expect(
-      service.disclose(auth, entry.id, input, 'reveal'),
+      service.disclose(auth, entry.id, input, 'reveal', authorization),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
@@ -123,6 +184,7 @@ describe('credential disclosure', () => {
         entry.id,
         { ...input, ticketId: 'mismatch' },
         'reveal',
+        authorization,
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(store.resolveScope).toHaveBeenCalledWith(auth, {
@@ -135,6 +197,15 @@ describe('credential disclosure', () => {
     });
     expect(store.getCiphertexts).not.toHaveBeenCalled();
     expect(reauth.confirm).not.toHaveBeenCalled();
+  });
+
+  it('fails closed before reading a secret for an expired or closed view session', async () => {
+    const { service, store, views } = fixture();
+    views.assertActive.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.disclose(auth, entry.id, input, 'reveal', authorization),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(store.getCiphertexts).not.toHaveBeenCalled();
   });
 });
 
