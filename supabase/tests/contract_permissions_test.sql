@@ -115,6 +115,11 @@ set local role authenticated;
 select is((select count(*) from apticket.contracts),1::bigint,'customer-only user still reads customer contracts');
 select is((select count(*) from apticket.supplier_contracts),0::bigint,'customer permissions do not grant supplier contracts');
 select throws_ok($$select apticket.get_supplier_contract_options()$$,'42501',null,'customer-only user cannot invoke supplier lookup');
+-- Exercise fiscal checks as the tenant administrator, whose update is authorized.
+reset role;
+select set_config('request.jwt.claims',apticket_appsec.claims('{"sub":"ca200000-0000-4000-8000-000000000001","role":"authenticated","app":"apticket"}'::jsonb)::text,true);
+set local role authenticated;
+select ok(apticket.has_permission(auth.uid(),'contratos','edit'),'fiscal writer holds contract edit permission');
 select throws_ok($$
   update apticket.contracts set nfse_national_tax_code='010701'
   where id='ca700000-0000-4000-8000-000000000001'
@@ -125,7 +130,7 @@ select lives_ok($$
     nfse_service_description='Suporte', nfse_service_municipality_code='3501608',
     nfse_iss_taxation='1', nfse_iss_withholding='1'
   where id='ca700000-0000-4000-8000-000000000001'
-$$,'contract editor can save service invoice configuration');
+$$,'tenant administrator can save service invoice configuration');
 select is((select nfse_municipal_tax_code from apticket.contracts),'008','fiscal codes keep leading zeros');
 select throws_ok($$
   update apticket.contracts set nfse_service_country_code='US'
@@ -141,9 +146,11 @@ select is((select num_nonnulls(
   nfse_service_municipality_code, nfse_service_country_code, nfse_iss_taxation, nfse_iss_withholding
 ) from apticket.contracts),0,'changing to invoice clears all fiscal fields');
 update apticket.contracts set billing_type='service_invoice' where id='ca700000-0000-4000-8000-000000000001';
+select is((select billing_type from apticket.contracts),'service_invoice','service invoice type was restored');
 select is((select nfse_national_tax_code from apticket.contracts),null::text,'service invoice starts without the old configuration');
 update apticket.contracts set nfse_service_country_code='US' where id='ca700000-0000-4000-8000-000000000001';
 update apticket.contracts set billing_type='simple_receipt' where id='ca700000-0000-4000-8000-000000000001';
+select is((select billing_type from apticket.contracts),'simple_receipt','receipt type was saved');
 select is((select nfse_service_country_code from apticket.contracts),null::text,'changing to receipt clears a partial configuration');
 reset role;
 select set_config('request.jwt.claims',apticket_appsec.claims('{"sub":"cb200000-0000-0000-0000-000000000003","role":"authenticated","app":"apticket"}'::jsonb)::text,true);
