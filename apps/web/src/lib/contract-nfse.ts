@@ -1,0 +1,83 @@
+import { z } from "zod";
+
+export const SERVICE_INVOICE_BILLING_TYPE = "service_invoice";
+
+const optionalCode = (pattern: RegExp, message: string) =>
+  z
+    .string()
+    .trim()
+    .refine((code) => !code || pattern.test(code), message);
+
+export const contractNfseSchema = z
+  .object({
+    nfse_national_tax_code: optionalCode(/^[0-9]{6}$/, "Informe os 6 dígitos do código nacional."),
+    nfse_municipal_tax_code: optionalCode(
+      /^[0-9]{3}$/,
+      "Informe os 3 dígitos do código municipal.",
+    ),
+    nfse_nbs_code: optionalCode(/^[0-9]{9}$/, "Informe os 9 dígitos do código NBS."),
+    nfse_service_description: z.string().trim().max(2000, "Use até 2.000 caracteres na descrição."),
+    nfse_service_municipality_code: optionalCode(
+      /^[0-9]{7}$/,
+      "Informe os 7 dígitos do código IBGE do município.",
+    ),
+    nfse_service_country_code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine(
+        (code) => !code || (/^[A-Z]{2}$/.test(code) && code !== "BR"),
+        "Informe o código ISO de um país estrangeiro com duas letras.",
+      ),
+    nfse_iss_taxation: z.enum(["", "1", "2", "3", "4"]),
+    nfse_iss_withholding: z.enum(["", "1", "2", "3"]),
+  })
+  .refine((value) => !value.nfse_service_municipality_code || !value.nfse_service_country_code, {
+    path: ["nfse_service_country_code"],
+    message: "Informe o município ou o país da prestação.",
+  });
+
+export type ContractNfseForm = z.input<typeof contractNfseSchema>;
+export type ContractNfseValues = {
+  [Field in keyof ContractNfseForm]: ContractNfseForm[Field] | null;
+};
+
+export const emptyContractNfse: ContractNfseForm = {
+  nfse_national_tax_code: "",
+  nfse_municipal_tax_code: "",
+  nfse_nbs_code: "",
+  nfse_service_description: "",
+  nfse_service_municipality_code: "",
+  nfse_service_country_code: "",
+  nfse_iss_taxation: "",
+  nfse_iss_withholding: "",
+};
+
+export function toContractNfseValues(
+  billingType: string,
+  form: ContractNfseForm,
+): ContractNfseValues {
+  const value = billingType === SERVICE_INVOICE_BILLING_TYPE ? form : emptyContractNfse;
+  return {
+    nfse_national_tax_code: value.nfse_national_tax_code || null,
+    nfse_municipal_tax_code: value.nfse_municipal_tax_code || null,
+    nfse_nbs_code: value.nfse_nbs_code || null,
+    nfse_service_description: value.nfse_service_description || null,
+    nfse_service_municipality_code: value.nfse_service_municipality_code || null,
+    nfse_service_country_code: value.nfse_service_country_code || null,
+    nfse_iss_taxation: value.nfse_iss_taxation || null,
+    nfse_iss_withholding: value.nfse_iss_withholding || null,
+  };
+}
+
+export function getMissingContractNfseFields(form: ContractNfseForm): string[] {
+  return [
+    !form.nfse_national_tax_code.trim() && "código de tributação nacional",
+    !form.nfse_service_description.trim() && "descrição do serviço",
+    !form.nfse_service_municipality_code.trim() &&
+      !form.nfse_service_country_code.trim() &&
+      "local da prestação",
+    !form.nfse_iss_taxation && "tributação do ISS",
+    !form.nfse_iss_withholding && "retenção do ISS",
+  ].filter((field) => field !== false);
+}
