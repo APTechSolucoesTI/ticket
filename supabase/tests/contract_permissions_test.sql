@@ -123,10 +123,15 @@ select lives_ok($$
   update apticket.contracts set billing_type='service_invoice',
     nfse_national_tax_code='010701', nfse_municipal_tax_code='008', nfse_nbs_code='115013000',
     nfse_service_description='Suporte', nfse_service_municipality_code='3501608',
-    nfse_iss_taxation='1', nfse_iss_withholding='1'
+    nfse_iss_taxation='1', nfse_iss_withholding='1', nfse_tax_parameters=jsonb_build_object('pisCofinsCst','00')
   where id='ca700000-0000-0000-0000-000000000001'
 $$,'customer-contract editor can save the fiscal configuration');
 select is((select nfse_municipal_tax_code from apticket.contracts),'008','fiscal codes keep leading zeros');
+select is((select nfse_tax_parameters->>'pisCofinsCst' from apticket.contracts),'00','federal fiscal code stays textual');
+select throws_ok($$
+  update apticket.contracts set nfse_tax_parameters=jsonb_build_object('ibsCbsCst',0)
+  where id='ca700000-0000-0000-0000-000000000001'
+$$,'23514',null,'database rejects numeric fiscal codes in extended parameters');
 select throws_ok($$
   update apticket.contracts set nfse_service_country_code='US'
   where id='ca700000-0000-0000-0000-000000000001'
@@ -140,6 +145,7 @@ select is((select num_nonnulls(
   nfse_national_tax_code, nfse_municipal_tax_code, nfse_nbs_code, nfse_service_description,
   nfse_service_municipality_code, nfse_service_country_code, nfse_iss_taxation, nfse_iss_withholding
 ) from apticket.contracts),0,'changing to invoice clears all fiscal fields');
+select is((select nfse_tax_parameters from apticket.contracts),null::jsonb,'changing to invoice clears extended fiscal parameters');
 update apticket.contracts set billing_type='service_invoice' where id='ca700000-0000-0000-0000-000000000001';
 select is((select billing_type from apticket.contracts),'service_invoice','service invoice type was restored');
 select is((select nfse_national_tax_code from apticket.contracts),null::text,'service invoice starts without the old configuration');

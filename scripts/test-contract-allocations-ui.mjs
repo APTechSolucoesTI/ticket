@@ -28,8 +28,8 @@ try {
       const request = route.request(), url = request.url();
       if (url.includes("/_serverFn/")) return route.fulfill({ json: { result: url.includes(permissionsId) ? ["contratos", "contratos_fornecedores", "financeiro", "financeiro_contas_pagar"].flatMap((module) => ["view", "create", "edit", "delete"].map((action) => ({ module, action }))) : [], context: {} } });
       if (url.includes("/rest/v1/profiles")) return route.fulfill({ json: { tenant_id: "ca100000-0000-4000-8000-000000000001" } });
-      if (url.includes("/rest/v1/rpc/get_supplier_contract_options")) return route.fulfill({ json: { companies: [{ id: operator, legal_name: "APTech", trade_name: "APTech" }], suppliers: [{ id: supplier, legal_name: "Fornecedor teste", trade_name: null, is_active: true }], categories, cost_centers: centers } });
-      if (url.includes("/rest/v1/operating_companies")) return route.fulfill({ json: [{ id: operator, legal_name: "APTech", trade_name: "APTech" }] });
+      if (url.includes("/rest/v1/rpc/get_supplier_contract_options")) return route.fulfill({ json: { companies: [{ id: operator, legal_name: "APTech", trade_name: "APTech", nfse_simples_nacional: "3", nfse_approximate_tax_percentage: 10.4 }], suppliers: [{ id: supplier, legal_name: "Fornecedor teste", trade_name: null, is_active: true }], categories, cost_centers: centers } });
+      if (url.includes("/rest/v1/operating_companies")) return route.fulfill({ json: [{ id: operator, legal_name: "APTech", trade_name: "APTech", nfse_simples_nacional: "3", nfse_approximate_tax_percentage: 10.4 }] });
       if (url.includes("/rest/v1/companies")) return route.fulfill({ json: [{ id: customer, name: "Cliente teste" }] });
       if (url.includes("/rest/v1/suppliers")) return route.fulfill({ json: [{ id: supplier, legal_name: "Fornecedor teste", is_active: true }] });
       if (url.includes("/rest/v1/financial_categories")) return route.fulfill({ json: categories });
@@ -79,13 +79,21 @@ try {
     assert.equal(await save.isDisabled(), true);
     await centerGroup.locator("input").first().fill("60");
     await choose(dialog.getByText(kind === "customer" ? "Cliente *" : "Fornecedor *", { exact: true }).locator("..").getByRole("combobox"), kind === "customer" ? "Cliente teste" : "Fornecedor teste");
-    const fiscal = dialog.getByRole("group", { name: "Pré-configuração de NFS-e" });
+    const fiscalTab = dialog.getByRole("tab", { name: "Configuração NFS-e" });
+    const cadastroTab = dialog.getByRole("tab", { name: "Cadastro" });
+    const fiscal = dialog.getByRole("tabpanel", { name: "Configuração NFS-e" });
     const billing = dialog.getByText("Tipo de faturamento *", { exact: true }).locator("..").getByRole("combobox");
     const national = fiscal.getByLabel("Código de tributação nacional");
     if (kind === "customer") {
-      assert.equal(await fiscal.count(), 0);
+      assert.equal(await fiscalTab.count(), 0);
       await choose(billing, "Emitir nota fiscal de serviço");
-      await fiscal.getByText(/Configuração incompleta/).waitFor();
+      await fiscalTab.click();
+      await fiscal.getByText("APTech", { exact: true }).waitFor();
+      await fiscal.getByText("Simples Nacional — ME/EPP", { exact: true }).waitFor();
+      await fiscal.getByText("Cliente teste", { exact: true }).waitFor();
+      await fiscal.getByText(/10,4/).waitFor();
+      await fiscal.getByRole("button", { name: "Validar configuração" }).click();
+      await fiscal.getByText(/Falta preencher/).waitFor();
       await national.fill("123");
       await save.click();
       await fiscal.getByText("Informe os 6 dígitos do código nacional.").waitFor();
@@ -95,9 +103,18 @@ try {
       await fiscal.getByLabel("Código de tributação municipal").fill("008");
       await fiscal.getByLabel("Código IBGE do município").fill("3501608");
       await fiscal.getByText("UF: SP", { exact: true }).waitFor();
+      await fiscal.getByLabel("CST de PIS/Cofins", { exact: true }).fill("00");
+      await fiscal.getByLabel("CST de IBS/CBS", { exact: true }).fill("000");
+      await fiscal.getByLabel("Modelo de descrição do serviço").fill("Suporte ");
+      await fiscal.getByRole("button", { name: "Inserir competência", exact: true }).click();
+      assert.equal(await fiscal.getByLabel("Modelo de descrição do serviço").inputValue(), "Suporte {COMPETENCIA}");
+      await fiscal.getByText("Simular descrição da medição", { exact: true }).click();
+      await fiscal.getByLabel("Competência", { exact: true }).fill("2026-12");
+      await fiscal.getByText("Suporte 12/2026", { exact: true }).waitFor();
       assert.equal(await fiscal.evaluate((element) => element.scrollWidth > element.clientWidth), false);
-      await fiscal.scrollIntoViewIfNeeded();
+      await fiscal.getByRole("heading", { name: "Configuração fiscal" }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `artifacts/contract-allocations/nfse-${width}-${colorScheme}.png` });
+      await cadastroTab.click();
     }
     if (kind === "supplier") {
       await dialog.getByText("Descrição do contrato", { exact: true }).locator("..").locator("input,textarea").fill("Suporte e licenças");
@@ -115,13 +132,18 @@ try {
     await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
     if (kind === "customer") {
       assert.equal(saved.nfse_municipal_tax_code, "008");
+      assert.deepEqual(saved.nfse_tax_parameters, { pisCofinsCst: "00", ibsCbsCst: "000" });
+      await fiscalTab.click();
       assert.equal(await national.inputValue(), "010701");
+      await cadastroTab.click();
       await choose(billing, "Emitir recibo simples");
-      assert.equal(await fiscal.count(), 0);
+      assert.equal(await fiscalTab.count(), 0);
       await dialog.getByText(/dados da pré-configuração de NFS-e serão apagados/).waitFor();
       await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
       await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
+      await fiscalTab.click();
       assert.equal(await national.inputValue(), "010701");
+      await cadastroTab.click();
       await choose(billing, "Emitir fatura");
     }
     assert.equal(await categoryGroup.locator("input").first().inputValue(), "70");
@@ -139,10 +161,12 @@ try {
       assert.equal(saved.nfse_national_tax_code, null);
       assert.equal(saved.nfse_municipal_tax_code, null);
       assert.equal(saved.nfse_service_municipality_code, null);
+      assert.equal(saved.nfse_tax_parameters, null);
       await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
       await choose(billing, "Emitir nota fiscal de serviço");
+      await fiscalTab.click();
       assert.equal(await national.inputValue(), "");
-      const location = fiscal.getByRole("combobox", { name: "Local da prestação" });
+      const location = fiscal.getByRole("combobox", { name: "País da prestação" });
       await location.press("ArrowDown");
       await page.getByRole("option", { name: "Exterior", exact: true }).click();
       await fiscal.getByLabel("Código ISO do país").fill("US");

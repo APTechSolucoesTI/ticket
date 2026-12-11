@@ -27,6 +27,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { nfseRegimes, optionalFiscalPercentage } from "@/lib/contract-nfse-details";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -58,6 +66,8 @@ type OperatingCompany = {
   tax_id: string | null;
   state_registration: string | null;
   municipal_registration: string | null;
+  nfse_simples_nacional: keyof typeof nfseRegimes | null;
+  nfse_approximate_tax_percentage: number | null;
   email: string | null;
   phone: string | null;
   website: string | null;
@@ -80,6 +90,8 @@ const operatorSchema = z.object({
   tax_id: z.string().refine(isValidCNPJ, "Informe um CNPJ válido."),
   state_registration: z.string().trim().max(30).optional().or(z.literal("")),
   municipal_registration: z.string().trim().max(30).optional().or(z.literal("")),
+  nfse_simples_nacional: z.enum(["", "1", "2", "3"]),
+  nfse_approximate_tax_percentage: optionalFiscalPercentage,
   email: z.union([z.literal(""), z.email("Informe um e-mail válido.")]),
   phone: z
     .string()
@@ -119,6 +131,8 @@ const emptyForm: z.infer<typeof operatorSchema> = {
   tax_id: "",
   state_registration: "",
   municipal_registration: "",
+  nfse_simples_nacional: "",
+  nfse_approximate_tax_percentage: "",
   email: "",
   phone: "",
   website: "",
@@ -148,7 +162,7 @@ export function OperatingCompaniesTab() {
       const { data, error } = await db
         .from("operating_companies")
         .select(
-          "id,legal_name,trade_name,tax_id,state_registration,municipal_registration,email,phone,website,zip_code,address_street,address_number,address_complement,address_district,address_city,address_state,address_country,cnaes,is_active",
+          "id,legal_name,trade_name,tax_id,state_registration,municipal_registration,nfse_simples_nacional,nfse_approximate_tax_percentage,email,phone,website,zip_code,address_street,address_number,address_complement,address_district,address_city,address_state,address_country,cnaes,is_active",
         )
         .is("deleted_at", null)
         .order("legal_name");
@@ -382,6 +396,9 @@ function OperatingCompanyDialog({
             tax_id: editing.tax_id ? maskCNPJ(editing.tax_id) : "",
             state_registration: editing.state_registration ?? "",
             municipal_registration: editing.municipal_registration ?? "",
+            nfse_simples_nacional: editing.nfse_simples_nacional ?? "",
+            nfse_approximate_tax_percentage:
+              editing.nfse_approximate_tax_percentage?.toString() ?? "",
             email: editing.email ?? "",
             phone: editing.phone ? maskPhone(editing.phone) : "",
             website: editing.website ?? "",
@@ -412,6 +429,8 @@ function OperatingCompanyDialog({
         trade_name: payload.trade_name || null,
         state_registration: payload.state_registration || null,
         municipal_registration: payload.municipal_registration || null,
+        nfse_simples_nacional: payload.nfse_simples_nacional || null,
+        nfse_approximate_tax_percentage: payload.nfse_approximate_tax_percentage || null,
         email: payload.email || null,
         website: payload.website || null,
         address_street: payload.address_street || null,
@@ -634,6 +653,49 @@ function OperatingCompanyDialog({
                     onCheckedChange={(value) => setForm({ ...form, is_active: value })}
                   />
                 </div>
+                <fieldset className="col-span-full grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
+                  <legend className="px-1 text-sm font-semibold">
+                    Configuração fiscal da NFS-e
+                  </legend>
+                  <div className="space-y-1">
+                    <Label htmlFor="operator-nfse-regime">Opção pelo Simples Nacional</Label>
+                    <Select
+                      value={form.nfse_simples_nacional || "unset"}
+                      onValueChange={(value) => {
+                        const regime = operatorSchema.shape.nfse_simples_nacional.safeParse(
+                          value === "unset" ? "" : value,
+                        );
+                        if (regime.success)
+                          setForm({ ...form, nfse_simples_nacional: regime.data });
+                      }}
+                    >
+                      <SelectTrigger id="operator-nfse-regime">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="unset">A definir</SelectItem>
+                        {Object.entries(nfseRegimes).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="operator-nfse-percentage">
+                      Percentual aproximado do Simples Nacional (%)
+                    </Label>
+                    <Input
+                      id="operator-nfse-percentage"
+                      inputMode="decimal"
+                      value={form.nfse_approximate_tax_percentage}
+                      onChange={(event) =>
+                        setForm({ ...form, nfse_approximate_tax_percentage: event.target.value })
+                      }
+                    />
+                  </div>
+                </fieldset>
               </TabsContent>
               <TabsContent
                 value="endereco"
