@@ -571,6 +571,7 @@ export type Database = {
           nfse_service_country_code: string | null;
           nfse_iss_taxation: string | null;
           nfse_iss_withholding: string | null;
+          nfse_tax_parameters: Json | null;
           notes: string | null;
           numero_contrato: string;
           service_items: Json;
@@ -613,6 +614,7 @@ export type Database = {
           nfse_service_country_code?: string | null;
           nfse_iss_taxation?: string | null;
           nfse_iss_withholding?: string | null;
+          nfse_tax_parameters?: Json | null;
           notes?: string | null;
           numero_contrato?: string;
           service_items?: Json;
@@ -655,6 +657,7 @@ export type Database = {
           nfse_service_country_code?: string | null;
           nfse_iss_taxation?: string | null;
           nfse_iss_withholding?: string | null;
+          nfse_tax_parameters?: Json | null;
           notes?: string | null;
           numero_contrato?: string;
           service_items?: Json;

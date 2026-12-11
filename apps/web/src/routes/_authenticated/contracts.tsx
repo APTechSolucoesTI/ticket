@@ -22,6 +22,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ContractMeasurements } from "@/components/contract-measurements";
 import { ContractNfseFields } from "@/components/contract-nfse-fields";
 import {
+  emptyFiscalParameters,
+  fiscalParametersSchema,
+  fiscalParametersForBilling,
+  nfseRegimes,
+  readFiscalParameters,
+  type FiscalParameters,
+} from "@/lib/contract-nfse-details";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -81,7 +89,16 @@ type DueType = "fixo" | "util";
 type EquipmentTier = { min: number; max: number; price: number };
 type ServiceItem = { reference: string; description: string; quantity: number; price: number };
 
+type ContractOperator = {
+  id: string;
+  legal_name: string;
+  trade_name: string | null;
+  nfse_simples_nacional: keyof typeof nfseRegimes | null;
+  nfse_approximate_tax_percentage: number | null;
+};
+
 type Contract = ContractNfseValues & {
+  nfse_tax_parameters: unknown;
   id: string;
   operating_company_id: string;
   company_id: string;
@@ -115,7 +132,7 @@ type Contract = ContractNfseValues & {
   financial_category_id: string | null;
   cost_center_id: string | null;
   companies?: { name: string } | null;
-  operating_companies?: { legal_name: string; trade_name: string | null } | null;
+  operating_companies?: ContractOperator | null;
   contract_types?: { name: string } | null;
   sla_policies?: { name: string } | null;
   financial_categories?: { code: string; name: string } | null;
@@ -160,6 +177,7 @@ const schema = z
     tipo_medicao: z.enum(["mensal", "trimestral", "semestral", "anual", "unica"]),
     billing_type: z.enum(["service_invoice", "invoice", "simple_receipt"]),
     nfse: contractNfseSchema,
+    nfseParameters: fiscalParametersSchema,
     collection_type: z.enum(["boleto_pf", "boleto_inter_pj", "carteira"]),
     tipo_vencimento: z.enum(["fixo", "util"]),
     dia_vencimento: z
@@ -259,10 +277,10 @@ function ContractsPage() {
            equipment_tiers, service_items, includes_remote, includes_lab, includes_onsite,
            auto_renew, numero_contrato, tipo_medicao, billing_type, collection_type, emite_nf,
            nfse_national_tax_code, nfse_municipal_tax_code, nfse_nbs_code, nfse_service_description,
-           nfse_service_municipality_code, nfse_service_country_code, nfse_iss_taxation, nfse_iss_withholding,
+           nfse_service_municipality_code, nfse_service_country_code, nfse_iss_taxation, nfse_iss_withholding, nfse_tax_parameters,
            emite_boleto, tipo_vencimento, dia_vencimento, description, notes, category_allocations,
            cost_center_allocations, financial_category_id, cost_center_id,
-           companies(name), operating_companies(legal_name,trade_name), contract_types(name),
+           companies(name), operating_companies(id, legal_name, trade_name, nfse_simples_nacional, nfse_approximate_tax_percentage), contract_types(name),
            sla_policies(name), financial_categories!contracts_financial_category_tenant_fk(code,name),
            financial_cost_centers!contracts_cost_center_tenant_fk(code,name)`,
         )
@@ -621,6 +639,7 @@ type FormState = {
   tipo_medicao: MeasurementFrequency;
   billing_type: BillingType;
   nfse: ContractNfseForm;
+  nfseParameters: FiscalParameters;
   nfseLocation: "brazil" | "abroad";
   collection_type: CollectionType;
   tipo_vencimento: DueType;
@@ -666,6 +685,7 @@ function ContractDialog({
     tipo_medicao: "mensal",
     billing_type: "invoice",
     nfse: emptyContractNfse,
+    nfseParameters: emptyFiscalParameters,
     nfseLocation: "brazil",
     collection_type: "carteira",
     tipo_vencimento: "fixo",
@@ -677,6 +697,7 @@ function ContractDialog({
   });
   const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
   const [showNfseErrors, setShowNfseErrors] = useState(false);
+  const [contractTab, setContractTab] = useState("cadastro");
   const hydratedEquipmentLinksFor = useRef<string | null>(null);
 
   const { data: companies } = useQuery({
@@ -691,12 +712,14 @@ function ContractDialog({
     queryFn: async () => {
       const { data, error } = await db
         .from("operating_companies")
-        .select("id, legal_name, trade_name")
+        .select(
+          "id, legal_name, trade_name, nfse_simples_nacional, nfse_approximate_tax_percentage",
+        )
         .eq("is_active", true)
         .is("deleted_at", null)
         .order("legal_name");
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as ContractOperator[];
     },
   });
   const { data: types } = useQuery({
@@ -800,6 +823,10 @@ function ContractDialog({
         tipo_medicao: payload.tipo_medicao,
         billing_type: payload.billing_type,
         ...toContractNfseValues(payload.billing_type, payload.nfse),
+        nfse_tax_parameters: fiscalParametersForBilling(
+          payload.billing_type,
+          payload.nfseParameters,
+        ),
         collection_type: payload.collection_type,
         emite_nf: payload.billing_type === "service_invoice",
         emite_boleto: payload.collection_type !== "carteira",
@@ -879,6 +906,7 @@ function ContractDialog({
     if (!open) return;
     resetSave();
     setShowNfseErrors(false);
+    setContractTab("cadastro");
     setForm({
       numero_contrato: editing?.numero_contrato ?? "",
       operating_company_id: editing?.operating_company_id ?? "",
@@ -904,6 +932,7 @@ function ContractDialog({
       auto_renew: editing?.auto_renew ?? true,
       tipo_medicao: editing?.tipo_medicao ?? "mensal",
       billing_type: editing?.billing_type ?? (editing?.emite_nf ? "service_invoice" : "invoice"),
+      nfseParameters: readFiscalParameters(editing?.nfse_tax_parameters),
       nfseLocation: editing?.nfse_service_country_code ? "abroad" : "brazil",
       nfse: {
         nfse_national_tax_code: editing?.nfse_national_tax_code ?? "",
@@ -1019,11 +1048,22 @@ function ContractDialog({
       service_items: f.service_items.map((s, idx) => (idx === i ? { ...s, ...patch } : s)),
     }));
 
+  const selectedOperator =
+    operatingCompanies?.find((operator) => operator.id === form.operating_company_id) ??
+    (editing?.operating_company_id === form.operating_company_id
+      ? editing.operating_companies
+      : undefined);
+  const selectedCustomer =
+    companies?.find((company) => company.id === form.company_id)?.name ??
+    (editing?.company_id === form.company_id ? editing.companies?.name : undefined);
   const showNfse = form.billing_type === SERVICE_INVOICE_BILLING_TYPE;
   const clearsNfse =
     !showNfse &&
     editing?.billing_type === SERVICE_INVOICE_BILLING_TYPE &&
-    (Object.keys(emptyContractNfse) as (keyof ContractNfseForm)[]).some((field) => editing[field]);
+    (Boolean(editing.nfse_tax_parameters) ||
+      (Object.keys(emptyContractNfse) as (keyof ContractNfseForm)[]).some(
+        (field) => editing[field],
+      ));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1035,53 +1075,82 @@ function ContractDialog({
             </DialogTitle>
           </DialogHeader>
           <ReadOnlyNotice show={readOnly} />
-          <Tabs key={editing?.id ?? "new"} defaultValue="cadastro" className="min-w-0">
-            <TabsList className="grid w-full grid-cols-2 sm:w-auto">
+          <Tabs
+            key={editing?.id ?? "new"}
+            value={contractTab}
+            onValueChange={setContractTab}
+            className="min-w-0"
+          >
+            <TabsList
+              className={
+                showNfse
+                  ? "grid h-auto w-full grid-cols-3 sm:w-auto"
+                  : "grid w-full grid-cols-2 sm:w-auto"
+              }
+            >
               <TabsTrigger value="cadastro">Cadastro</TabsTrigger>
-              <TabsTrigger value="medicoes" disabled={!editing}>
+              {showNfse && (
+                <TabsTrigger
+                  value="nfse"
+                  className="min-h-11 whitespace-normal text-center leading-tight sm:min-h-8"
+                >
+                  Configuração NFS-e
+                </TabsTrigger>
+              )}
+              <TabsTrigger
+                value="medicoes"
+                className="min-h-11 whitespace-normal text-center leading-tight sm:min-h-8"
+                disabled={!editing}
+              >
                 Histórico de Medições
               </TabsTrigger>
             </TabsList>
-            <TabsContent value="cadastro">
-              <form
-                className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4 [&_label]:text-[11px] [&_input]:h-8 [&_input]:text-xs [&_button[role=combobox]]:h-8 [&_button[role=combobox]]:text-xs"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (readOnly || save.isPending) return;
-                  const r = schema.safeParse({
-                    ...form,
-                    nfse: showNfse ? form.nfse : emptyContractNfse,
-                    contract_type_id: form.contract_type_id || null,
-                    sla_policy_id: form.sla_policy_id || null,
-                    financial_category_id: form.financial_category_id || null,
-                    cost_center_id: form.cost_center_id || null,
-                  });
-                  if (!r.success) {
-                    setShowNfseErrors(true);
-                    if (r.error.issues[0]?.path[0] === "nfse") {
-                      const contractForm = e.currentTarget;
-                      requestAnimationFrame(() =>
-                        contractForm.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
-                      );
-                    } else {
-                      toast.error(getValidationErrorMessage(r.error));
-                    }
-                    return;
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (readOnly || save.isPending) return;
+                const r = schema.safeParse({
+                  ...form,
+                  nfse: showNfse ? form.nfse : emptyContractNfse,
+                  nfseParameters: showNfse ? form.nfseParameters : emptyFiscalParameters,
+                  contract_type_id: form.contract_type_id || null,
+                  sla_policy_id: form.sla_policy_id || null,
+                  financial_category_id: form.financial_category_id || null,
+                  cost_center_id: form.cost_center_id || null,
+                });
+                if (!r.success) {
+                  setShowNfseErrors(true);
+                  if (["nfse", "nfseParameters"].includes(String(r.error.issues[0]?.path[0]))) {
+                    setContractTab("nfse");
+                    const contractForm = e.currentTarget;
+                    requestAnimationFrame(() =>
+                      contractForm.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+                    );
+                  } else {
+                    setContractTab("cadastro");
+                    toast.error(getValidationErrorMessage(r.error));
                   }
-                  if (
-                    r.data.billing_model === "per_equipment" &&
-                    r.data.equipment_tiers.length === 0
-                  ) {
-                    toast.error("Adicione ao menos uma faixa de equipamentos");
-                    return;
-                  }
-                  if (r.data.billing_model === "per_service" && r.data.service_items.length === 0) {
-                    toast.error("Adicione ao menos um serviço");
-                    return;
-                  }
+                  return;
+                }
+                if (
+                  r.data.billing_model === "per_equipment" &&
+                  r.data.equipment_tiers.length === 0
+                ) {
+                  toast.error("Adicione ao menos uma faixa de equipamentos");
+                  return;
+                }
+                if (r.data.billing_model === "per_service" && r.data.service_items.length === 0) {
+                  toast.error("Adicione ao menos um serviço");
+                  return;
+                }
 
-                  save.mutate(r.data);
-                }}
+                save.mutate(r.data);
+              }}
+            >
+              <TabsContent
+                value="cadastro"
+                className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4 [&_label]:text-[11px] [&_input]:h-8 [&_input]:text-xs [&_button[role=combobox]]:h-8 [&_button[role=combobox]]:text-xs"
               >
                 <div>
                   <Label>Número do contrato</Label>
@@ -1192,30 +1261,6 @@ function ContractDialog({
                   </Select>
                 </div>
 
-                {showNfse && (
-                  <ContractNfseFields
-                    key={editing?.id ?? "new"}
-                    value={form.nfse}
-                    location={form.nfseLocation}
-                    onLocationChange={(location) =>
-                      setForm((current) => ({
-                        ...current,
-                        nfseLocation: location,
-                        nfse: {
-                          ...current.nfse,
-                          ...(location === "brazil"
-                            ? { nfse_service_country_code: "" }
-                            : { nfse_service_municipality_code: "" }),
-                        },
-                      }))
-                    }
-                    onChange={(patch) =>
-                      setForm((current) => ({ ...current, nfse: { ...current.nfse, ...patch } }))
-                    }
-                    disabled={readOnly || save.isPending}
-                    showErrors={showNfseErrors}
-                  />
-                )}
                 {clearsNfse && (
                   <p role="status" className="col-span-full rounded-md bg-muted p-2 text-xs">
                     Ao salvar este tipo de faturamento, os dados da pré-configuração de NFS-e serão
@@ -1666,15 +1711,64 @@ function ContractDialog({
                     onChange={(html) => setForm({ ...form, notes: html })}
                   />
                 </div>
-                {save.error && (
-                  <p
-                    role="alert"
-                    className="col-span-full rounded-md border border-destructive/40 p-2 text-xs text-destructive"
-                  >
-                    {getUserFacingError(save.error, "Não foi possível salvar o contrato.")}
-                  </p>
-                )}
-                <DialogFooter className="sm:col-span-2 lg:col-span-4">
+              </TabsContent>
+              {showNfse && (
+                <TabsContent value="nfse">
+                  <ContractNfseFields
+                    key={editing?.id ?? "new"}
+                    value={form.nfse}
+                    operator={selectedOperator?.legal_name}
+                    operatorRegime={
+                      selectedOperator?.nfse_simples_nacional
+                        ? nfseRegimes[selectedOperator.nfse_simples_nacional]
+                        : undefined
+                    }
+                    operatorPercentage={selectedOperator?.nfse_approximate_tax_percentage ?? null}
+                    customer={selectedCustomer}
+                    parameters={form.nfseParameters}
+                    onParameterChange={(field, value) =>
+                      setForm((current) => ({
+                        ...current,
+                        nfseParameters: {
+                          ...current.nfseParameters,
+                          [field]: value,
+                          ...(field === "issSuspension" && !value
+                            ? { issSuspensionProcess: "" }
+                            : {}),
+                        },
+                      }))
+                    }
+                    location={form.nfseLocation}
+                    onLocationChange={(location) =>
+                      setForm((current) => ({
+                        ...current,
+                        nfseLocation: location,
+                        nfse: {
+                          ...current.nfse,
+                          ...(location === "brazil"
+                            ? { nfse_service_country_code: "" }
+                            : { nfse_service_municipality_code: "" }),
+                        },
+                      }))
+                    }
+                    onChange={(patch) =>
+                      setForm((current) => ({ ...current, nfse: { ...current.nfse, ...patch } }))
+                    }
+                    disabled={readOnly || save.isPending}
+                    showErrors={showNfseErrors}
+                  />
+                </TabsContent>
+              )}
+              {save.error && (
+                <p
+                  role="alert"
+                  className="col-span-full rounded-md border border-destructive/40 p-2 text-xs text-destructive"
+                >
+                  {getUserFacingError(save.error, "Não foi possível salvar o contrato.")}
+                </p>
+              )}
+              {contractTab !== "medicoes" && (
+                <DialogFooter>
                   <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                     {readOnly ? "Fechar" : "Cancelar"}
                   </Button>
@@ -1687,8 +1781,8 @@ function ContractDialog({
                     </Button>
                   )}
                 </DialogFooter>
-              </form>
-            </TabsContent>
+              )}
+            </form>
             {editing && (
               <TabsContent value="medicoes">
                 <ContractMeasurements
