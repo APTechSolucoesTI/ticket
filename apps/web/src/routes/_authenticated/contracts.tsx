@@ -61,6 +61,7 @@ import { formatCurrency } from "@/lib/number-format";
 import { ContractAllocationEditor } from "@/components/contract-allocation-editor";
 import {
   contractNfseSchema,
+  applyContractNfsePatch,
   emptyContractNfse,
   SERVICE_INVOICE_BILLING_TYPE,
   toContractNfseValues,
@@ -277,7 +278,7 @@ function ContractsPage() {
            equipment_tiers, service_items, includes_remote, includes_lab, includes_onsite,
            auto_renew, numero_contrato, tipo_medicao, billing_type, collection_type, emite_nf,
            nfse_national_tax_code, nfse_municipal_tax_code, nfse_nbs_code, nfse_service_description,
-           nfse_service_municipality_code, nfse_service_country_code, nfse_iss_taxation, nfse_iss_withholding, nfse_tax_parameters,
+           nfse_service_municipality_code, nfse_service_country_code, nfse_iss_incidence_municipality_code, nfse_iss_taxation, nfse_iss_withholding, nfse_tax_parameters,
            emite_boleto, tipo_vencimento, dia_vencimento, description, notes, category_allocations,
            cost_center_allocations, financial_category_id, cost_center_id,
            companies(name), operating_companies(id, legal_name, trade_name, nfse_simples_nacional, nfse_approximate_tax_percentage), contract_types(name),
@@ -939,6 +940,7 @@ function ContractDialog({
         nfse_municipal_tax_code: editing?.nfse_municipal_tax_code ?? "",
         nfse_nbs_code: editing?.nfse_nbs_code ?? "",
         nfse_service_description: editing?.nfse_service_description ?? "",
+        nfse_iss_incidence_municipality_code: editing?.nfse_iss_incidence_municipality_code ?? "",
         nfse_service_municipality_code: editing?.nfse_service_municipality_code ?? "",
         nfse_service_country_code: editing?.nfse_service_country_code ?? "",
         nfse_iss_taxation: editing?.nfse_iss_taxation ?? "",
@@ -1752,7 +1754,10 @@ function ContractDialog({
                       }))
                     }
                     onChange={(patch) =>
-                      setForm((current) => ({ ...current, nfse: { ...current.nfse, ...patch } }))
+                      setForm((current) => ({
+                        ...current,
+                        nfse: applyContractNfsePatch(current.nfse, patch),
+                      }))
                     }
                     disabled={readOnly || save.isPending}
                     showErrors={showNfseErrors}

@@ -567,6 +567,7 @@ export type Database = {
           nfse_municipal_tax_code: string | null;
           nfse_nbs_code: string | null;
           nfse_service_description: string | null;
+          nfse_iss_incidence_municipality_code: string | null;
           nfse_service_municipality_code: string | null;
           nfse_service_country_code: string | null;
           nfse_iss_taxation: string | null;
@@ -610,6 +611,7 @@ export type Database = {
           nfse_municipal_tax_code?: string | null;
           nfse_nbs_code?: string | null;
           nfse_service_description?: string | null;
+          nfse_iss_incidence_municipality_code?: string | null;
           nfse_service_municipality_code?: string | null;
           nfse_service_country_code?: string | null;
           nfse_iss_taxation?: string | null;
@@ -653,6 +655,7 @@ export type Database = {
           nfse_municipal_tax_code?: string | null;
           nfse_nbs_code?: string | null;
           nfse_service_description?: string | null;
+          nfse_iss_incidence_municipality_code?: string | null;
           nfse_service_municipality_code?: string | null;
           nfse_service_country_code?: string | null;
           nfse_iss_taxation?: string | null;

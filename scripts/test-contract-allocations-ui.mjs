@@ -84,6 +84,8 @@ try {
     const fiscal = dialog.getByRole("tabpanel", { name: "Configuração NFS-e" });
     const billing = dialog.getByText("Tipo de faturamento *", { exact: true }).locator("..").getByRole("combobox");
     const national = fiscal.getByLabel("Código de tributação nacional");
+    const incidence = fiscal.getByLabel("Município de incidência do ISS (código IBGE)");
+    const municipal = fiscal.getByRole("combobox", { name: "Código de tributação municipal" });
     if (kind === "customer") {
       assert.equal(await fiscalTab.count(), 0);
       await choose(billing, "Emitir nota fiscal de serviço");
@@ -100,8 +102,24 @@ try {
       await page.waitForFunction((id) => document.activeElement?.id === id, await national.getAttribute("id"));
       assert.equal(saved, null);
       await national.fill("010701");
-      await fiscal.getByLabel("Código de tributação municipal").fill("008");
-      await fiscal.getByLabel("Código IBGE do município").fill("3501608");
+      await fiscal.getByLabel("Código IBGE do município").fill("3526902");
+      await fiscal.getByLabel("Código de tributação municipal").fill("012");
+      await fiscal.getByRole("button", { name: "Usar Americana/SP" }).click();
+      await page.waitForFunction((id) => document.activeElement?.id === id, await incidence.getAttribute("id"));
+      assert.equal(await incidence.inputValue(), "3501608");
+      assert.equal(await municipal.innerText(), "Sem código municipal");
+      await municipal.press("Enter");
+      await page.getByRole("option", { name: "001 · Suporte ao usuário de TI", exact: true }).waitFor();
+      await page.getByRole("option", { name: "008 · Suporte técnico em informática", exact: true }).click();
+      assert.equal(await municipal.innerText(), "008");
+      await national.fill("020101");
+      assert.equal(await municipal.innerText(), "Sem código municipal");
+      await municipal.click();
+      await page.getByRole("option", { name: /001 · Pesquisa experimental/ }).waitFor();
+      assert.equal(await page.getByRole("option", { name: /008/ }).count(), 0);
+      await page.keyboard.press("Escape");
+      await national.fill("010701");
+      await choose(municipal, "008 · Suporte técnico em informática");
       await fiscal.getByText("UF: SP", { exact: true }).waitFor();
       await fiscal.getByLabel("CST de PIS/Cofins", { exact: true }).fill("00");
       await fiscal.getByLabel("CST de IBS/CBS", { exact: true }).fill("000");
@@ -132,9 +150,13 @@ try {
     await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
     if (kind === "customer") {
       assert.equal(saved.nfse_municipal_tax_code, "008");
+      assert.equal(saved.nfse_iss_incidence_municipality_code, "3501608");
+      assert.equal(saved.nfse_service_municipality_code, "3526902");
       assert.deepEqual(saved.nfse_tax_parameters, { pisCofinsCst: "00", ibsCbsCst: "000" });
       await fiscalTab.click();
       assert.equal(await national.inputValue(), "010701");
+      assert.equal(await incidence.inputValue(), "3501608");
+      assert.equal(await municipal.innerText(), "008");
       await cadastroTab.click();
       await choose(billing, "Emitir recibo simples");
       assert.equal(await fiscalTab.count(), 0);
@@ -143,6 +165,8 @@ try {
       await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
       await fiscalTab.click();
       assert.equal(await national.inputValue(), "010701");
+      assert.equal(await incidence.inputValue(), "3501608");
+      assert.equal(await municipal.innerText(), "008");
       await cadastroTab.click();
       await choose(billing, "Emitir fatura");
     }
@@ -161,6 +185,7 @@ try {
       assert.equal(saved.nfse_national_tax_code, null);
       assert.equal(saved.nfse_municipal_tax_code, null);
       assert.equal(saved.nfse_service_municipality_code, null);
+      assert.equal(saved.nfse_iss_incidence_municipality_code, null);
       assert.equal(saved.nfse_tax_parameters, null);
       await page.getByRole("button", { name: "Editar contrato CONT-001", exact: true }).click();
       await choose(billing, "Emitir nota fiscal de serviço");
