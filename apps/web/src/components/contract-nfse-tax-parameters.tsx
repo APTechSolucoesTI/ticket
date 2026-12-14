@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { fiscalParametersSchema, type FiscalParameters } from "@/lib/contract-nfse-details";
+import type { FiscalParameters } from "@/lib/contract-nfse-details";
 
 const retentionOptions = [
   ["0", "PIS, Cofins e CSLL não retidos"],
@@ -33,29 +33,97 @@ const immunityOptions = [
 ] as const;
 
 type Entry = keyof FiscalParameters;
+type Options = readonly (readonly [string, string])[];
+
+export function ContractNfseParameterField({
+  label,
+  value,
+  onChange,
+  disabled,
+  error,
+  options,
+  inputMode = "numeric",
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  error?: string;
+  options?: Options;
+  inputMode?: "numeric" | "decimal";
+}) {
+  const id = useId();
+  const errorId = error ? id + "-error" : undefined;
+
+  return (
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor={id}>{label}</Label>
+      {options ? (
+        <Select
+          value={value || "unset"}
+          disabled={disabled}
+          onValueChange={(next) => onChange(next === "unset" ? "" : next)}
+        >
+          <SelectTrigger
+            id={id}
+            className="min-h-11 sm:min-h-8"
+            aria-invalid={Boolean(error)}
+            aria-describedby={errorId}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unset">A definir</SelectItem>
+            {options.map(([option, name]) => (
+              <SelectItem key={option} value={option}>
+                {name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <Input
+          id={id}
+          inputMode={inputMode}
+          className="min-h-11 font-mono sm:min-h-8"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          aria-invalid={Boolean(error)}
+          aria-describedby={errorId}
+        />
+      )}
+      {error && (
+        <p id={errorId} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 type Props = {
   value: FiscalParameters;
   onChange: (field: Entry, value: string) => void;
+  errorFor: (field: Entry) => string | undefined;
   issTaxation: string;
   operatorPercentage: number | null;
-  municipalFields: ReactNode;
+  issTaxationField: ReactNode;
+  issWithholdingField: ReactNode;
   disabled: boolean;
-  showErrors: boolean;
 };
 
 export function ContractNfseTaxParameters({
   value,
   onChange,
+  errorFor,
   issTaxation,
   operatorPercentage,
-  municipalFields,
+  issTaxationField,
+  issWithholdingField,
   disabled,
-  showErrors,
 }: Props) {
   const id = useId();
-  const parsed = fiscalParametersSchema.safeParse(value);
-  const issues = parsed.success ? [] : parsed.error.issues;
   const [overridePercentage, setOverridePercentage] = useState(
     Boolean(value.approximateTaxPercentage),
   );
@@ -66,48 +134,17 @@ export function ContractNfseTaxParameters({
           operatorPercentage / 100,
         );
 
-  function field(key: Entry, label: string, options?: readonly (readonly [string, string])[]) {
-    const fieldId = id + "-" + key;
-    const error = showErrors ? issues.find((issue) => issue.path[0] === key)?.message : undefined;
+  function field(key: Entry, label: string, options?: Options) {
     return (
-      <div className="min-w-0 space-y-1">
-        <Label htmlFor={fieldId}>{label}</Label>
-        {options ? (
-          <Select
-            value={value[key] || "unset"}
-            disabled={disabled}
-            onValueChange={(next) => onChange(key, next === "unset" ? "" : next)}
-          >
-            <SelectTrigger id={fieldId} className="min-h-11 sm:min-h-8">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="unset">A definir</SelectItem>
-              {options.map(([option, name]) => (
-                <SelectItem key={option} value={option}>
-                  {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <Input
-            id={fieldId}
-            inputMode={key === "issRate" || key === "approximateTaxPercentage" ? "decimal" : "text"}
-            className="min-h-11 font-mono sm:min-h-8"
-            value={value[key]}
-            onChange={(event) => onChange(key, event.target.value)}
-            disabled={disabled}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? fieldId + "-error" : undefined}
-          />
-        )}
-        {error && (
-          <p id={fieldId + "-error"} className="text-xs text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
+      <ContractNfseParameterField
+        label={label}
+        value={value[key]}
+        onChange={(next) => onChange(key, next)}
+        disabled={disabled}
+        error={errorFor(key)}
+        options={options}
+        inputMode={key === "issRate" || key === "approximateTaxPercentage" ? "decimal" : "numeric"}
+      />
     );
   }
 
@@ -123,31 +160,49 @@ export function ContractNfseTaxParameters({
   return (
     <>
       {section(
-        "Tributação municipal (ISSQN)",
+        "ISSQN",
         <>
-          {municipalFields}
-          {issTaxation === "1" && field("issRate", "Alíquota de ISS (%)")}
-          {issTaxation === "2" && field("issImmunity", "Tipo de imunidade", immunityOptions)}
-          {field("issSuspension", "Suspensão da exigibilidade", [
+          {issTaxationField}
+          {issTaxation === "1" && field("issRate", "Alíquota do ISSQN (%)")}
+          {issTaxation === "2" &&
+            field("issImmunity", "Tipo de imunidade do ISSQN", immunityOptions)}
+          {field("issSuspension", "Suspensão da exigibilidade do ISSQN", [
             ["1", "Decisão judicial"],
             ["2", "Processo administrativo"],
           ])}
-          {value.issSuspension && field("issSuspensionProcess", "Número do processo")}
+          {value.issSuspension && field("issSuspensionProcess", "Número do processo de suspensão")}
+          {issWithholdingField}
           {field("municipalBenefit", "Identificador do benefício municipal")}
         </>,
       )}
       {section(
-        "Tributação federal",
+        "IBS/CBS",
         <>
-          {field("pisCofinsCst", "CST de PIS/Cofins")}
-          {field("pisCofinsWithholding", "Retenção de PIS, Cofins e CSLL", retentionOptions)}
+          {field("purpose", "Finalidade da NFS-e", [["0", "Regular"]])}
+          {field("finalConsumer", "Operação de consumo pessoal", [
+            ["0", "Não"],
+            ["1", "Sim"],
+          ])}
+          {field("presumedCredit", "Código de classificação do crédito presumido")}
+          {field("regularCst", "Código de Situação Tributária da tributação regular")}
+          {field(
+            "regularClassification",
+            "Código de Classificação Tributária da tributação regular",
+          )}
         </>,
       )}
       {section(
-        "Percentual aproximado dos tributos",
+        "Outros tributos",
+        <>
+          {field("pisCofinsCst", "Situação Tributária do PIS/COFINS")}
+          {field("pisCofinsWithholding", "Tipo de retenção do PIS/COFINS/CSLL", retentionOptions)}
+        </>,
+      )}
+      {section(
+        "Valor aproximado dos tributos",
         <>
           <div className="min-w-0 space-y-1">
-            <Label htmlFor={id + "-origin"}>Origem do percentual</Label>
+            <Label htmlFor={id + "-origin"}>Origem da alíquota</Label>
             <Select
               value={overridePercentage ? "contract" : "operator"}
               onValueChange={(next) => {
@@ -167,32 +222,12 @@ export function ContractNfseTaxParameters({
           </div>
           {!overridePercentage ? (
             <div className="space-y-1">
-              <span className="text-sm font-medium">Simples Nacional (%)</span>
+              <span className="text-sm font-medium">Alíquota no Simples Nacional</span>
               <p className="text-sm text-muted-foreground">{operatorRate}</p>
             </div>
           ) : (
-            field("approximateTaxPercentage", "Simples Nacional (%)")
+            field("approximateTaxPercentage", "Alíquota no Simples Nacional (%)")
           )}
-        </>,
-      )}
-      {section(
-        "Reforma Tributária — IBS/CBS",
-        <>
-          {field("ibsCbsCst", "CST de IBS/CBS")}
-          {field("ibsCbsClassification", "Classificação tributária de IBS/CBS")}
-          {field("ibsCbsOperation", "Indicador da operação")}
-          {field("purpose", "Finalidade da NFS-e", [["0", "Regular"]])}
-          {field("finalConsumer", "Operação de consumo pessoal", [
-            ["0", "Não"],
-            ["1", "Sim"],
-          ])}
-          {field("recipient", "Destinatário do serviço", [
-            ["0", "O próprio tomador"],
-            ["1", "Diferente do tomador"],
-          ])}
-          {field("presumedCredit", "Classificação de crédito presumido")}
-          {field("regularCst", "CST da tributação regular")}
-          {field("regularClassification", "Classificação da tributação regular")}
         </>,
       )}
     </>

@@ -9,33 +9,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ContractNfseCodeSelect } from "@/components/contract-nfse-code-select";
 import { ContractNfseDescription } from "@/components/contract-nfse-description";
-import { ContractNfseTaxParameters } from "@/components/contract-nfse-tax-parameters";
+import {
+  ContractNfseParameterField,
+  ContractNfseTaxParameters,
+} from "@/components/contract-nfse-tax-parameters";
 import {
   contractNfseSchema,
   getMissingContractNfseFields,
   type ContractNfseForm,
 } from "@/lib/contract-nfse";
 import { fiscalParametersSchema, type FiscalParameters } from "@/lib/contract-nfse-details";
+import { ibsCbsCstCatalog } from "@/lib/nfse-ibs-cbs-cst";
 import { AMERICANA_IBGE_CODE, getMunicipalTaxOptions } from "@/lib/nfse-municipal-tax";
 // Anexo B da documentação técnica da NFS-e Nacional, edição de 22/01/2026.
 import serviceCatalog from "@/lib/nfse-service-catalog.json";
 
 const nationalDescriptions: Readonly<Record<string, string>> = serviceCatalog.national;
 
-const fiscalCodes = [
-  {
-    field: "nfse_national_tax_code",
-    label: "Código de tributação nacional",
-    catalog: serviceCatalog.national,
-  },
-  { field: "nfse_nbs_code", label: "Código NBS", catalog: serviceCatalog.nbs },
-] as const;
-
 const issFields = [
   {
     field: "nfse_iss_taxation",
-    label: "Tributação do ISS",
+    label: "Tributação do ISSQN sobre o serviço prestado",
     options: [
       ["1", "Operação tributável"],
       ["2", "Imunidade"],
@@ -45,7 +41,7 @@ const issFields = [
   },
   {
     field: "nfse_iss_withholding",
-    label: "Retenção do ISS",
+    label: "Retenção do ISSQN pelo tomador ou intermediário",
     options: [
       ["1", "Não retido"],
       ["2", "Retido pelo tomador"],
@@ -116,13 +112,17 @@ export function ContractNfseFields({
   const id = useId();
   const incidenceInput = useRef<HTMLInputElement>(null);
   const validation = contractNfseSchema.safeParse(value);
-  const validParameters = fiscalParametersSchema.safeParse(parameters).success;
+  const parameterValidation = fiscalParametersSchema.safeParse(parameters);
   const missing = getMissingContractNfseFields(value);
   const issues = validation.success ? [] : validation.error.issues;
   const [checked, setChecked] = useState(false);
   const visibleErrors = showErrors || checked;
   const errorFor = (field: keyof ContractNfseForm) =>
     visibleErrors ? issues.find((issue) => issue.path[0] === field)?.message : undefined;
+  const parameterErrorFor = (field: keyof FiscalParameters) =>
+    visibleErrors && !parameterValidation.success
+      ? parameterValidation.error.issues.find((issue) => issue.path[0] === field)?.message
+      : undefined;
   const locationField =
     location === "abroad" ? "nfse_service_country_code" : "nfse_service_municipality_code";
   const locationError = errorFor(locationField);
@@ -151,7 +151,7 @@ export function ContractNfseFields({
             : "Nenhum código municipal disponível para este código nacional."
     : "Informe o código municipal, se aplicável.";
 
-  const municipalFields = issFields.map(({ field, label, options }) => (
+  const [issTaxationField, issWithholdingField] = issFields.map(({ field, label, options }) => (
     <div key={field} className="min-w-0 space-y-1">
       <Label htmlFor={id + "-" + field}>{label}</Label>
       <Select
@@ -181,242 +181,282 @@ export function ContractNfseFields({
   ));
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-6">
       <header>
         <h2 className="text-base font-semibold tracking-tight">Configuração fiscal</h2>
         <p className="text-sm text-muted-foreground">
           Parâmetros para emissão das notas fiscais do contrato.
         </p>
       </header>
-      <dl className="grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2">
-        <div>
-          <dt className="text-xs text-muted-foreground">Empresa operadora</dt>
-          <dd className="text-sm font-semibold">{operator ?? "Selecione a empresa no Cadastro"}</dd>
-          {operator && (
-            <dd className="text-xs text-muted-foreground">
-              {operatorRegime ?? "Regime tributário a definir"}
+      <section aria-labelledby={id + "-people"} className="space-y-3">
+        <h3 id={id + "-people"} className="text-base font-semibold tracking-tight">
+          Pessoas
+        </h3>
+        <dl className="grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2">
+          <div>
+            <dt className="text-xs text-muted-foreground">Emitente da NFS-e</dt>
+            <dd className="text-sm font-semibold">
+              {operator ?? "Selecione a empresa no Cadastro"}
             </dd>
-          )}
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Tomador</dt>
-          <dd className="text-sm font-semibold">{customer ?? "Selecione o cliente no Cadastro"}</dd>
-        </div>
-      </dl>
-
-      <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
-        <legend className="px-1 text-sm font-semibold">Serviço prestado</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {fiscalCodes.map(({ field, label, catalog }) => {
-            const choices: Readonly<Record<string, string>> = catalog;
-            const code = value[field].trim();
-            const description = choices[code];
-            const suggestions =
-              code && !description
-                ? Object.entries(choices)
-                    .filter(([key]) => key.startsWith(code))
-                    .slice(0, 12)
-                : [];
-            const error =
-              errorFor(field) ??
-              (checked && field === "nfse_national_tax_code" && !code
-                ? "Informe o código de tributação nacional."
-                : undefined);
-            const fieldId = id + "-" + field;
-            return (
-              <div key={field} className="min-w-0 space-y-1">
-                <Label htmlFor={fieldId}>
-                  {label}
-                  {field === "nfse_national_tax_code" ? " *" : ""}
-                </Label>
-                <Input
-                  id={fieldId}
-                  inputMode="numeric"
-                  className="min-h-11 font-mono sm:min-h-8"
-                  list={suggestions.length ? fieldId + "-codes" : undefined}
-                  value={value[field]}
-                  onChange={(event) => onChange({ [field]: event.target.value })}
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error || description ? fieldId + "-hint" : undefined}
-                />
-                {suggestions.length > 0 && (
-                  <datalist id={fieldId + "-codes"}>
-                    {suggestions.map(([key, name]) => (
-                      <option key={key} value={key}>
-                        {name}
-                      </option>
-                    ))}
-                  </datalist>
-                )}
-                {(error || description) && (
-                  <p
-                    id={fieldId + "-hint"}
-                    className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
-                  >
-                    {error ?? description}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={id + "-iss-incidence"}>
-              Município de incidência do ISS (código IBGE)
-            </Label>
-            <Input
-              ref={incidenceInput}
-              id={id + "-iss-incidence"}
-              inputMode="numeric"
-              className="min-h-11 font-mono sm:min-h-8"
-              value={value.nfse_iss_incidence_municipality_code}
-              onChange={(event) =>
-                onChange({ nfse_iss_incidence_municipality_code: event.target.value })
-              }
-              aria-invalid={Boolean(incidenceError)}
-              aria-describedby={id + "-iss-incidence-hint"}
-            />
-            <p
-              id={id + "-iss-incidence-hint"}
-              className={
-                incidenceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-              }
-            >
-              {incidenceError ?? (isAmericana ? "Americana/SP" : "Código IBGE de 7 dígitos.")}
-            </p>
-            {!isAmericana && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-11 sm:min-h-8"
-                onClick={() => {
-                  onChange({ nfse_iss_incidence_municipality_code: AMERICANA_IBGE_CODE });
-                  incidenceInput.current?.focus();
-                }}
-              >
-                Usar Americana/SP
-              </Button>
-            )}
           </div>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={id + "-municipal-tax"}>Código de tributação municipal</Label>
-            {isAmericana ? (
+          <div>
+            <dt className="text-xs text-muted-foreground">Tomador/adquirente do serviço</dt>
+            <dd className="text-sm font-semibold">
+              {customer ?? "Selecione o cliente no Cadastro"}
+            </dd>
+          </div>
+          {operator && (
+            <div>
+              <dt className="text-xs text-muted-foreground">Opção no Simples Nacional</dt>
+              <dd className="text-sm">{operatorRegime ?? "A definir"}</dd>
+            </div>
+          )}
+        </dl>
+        <fieldset className="min-w-0 rounded-lg border border-border p-3">
+          <legend className="px-1 text-sm font-semibold">Destinatário do serviço</legend>
+          <div className="sm:max-w-md">
+            <ContractNfseParameterField
+              label="Para fins de apuração do IBS/CBS, o destinatário é o próprio adquirente?"
+              value={parameters.recipient}
+              onChange={(next) => onParameterChange("recipient", next)}
+              disabled={disabled}
+              error={parameterErrorFor("recipient")}
+              options={[
+                ["0", "Sim"],
+                ["1", "Não"],
+              ]}
+            />
+          </div>
+        </fieldset>
+      </section>
+
+      <section aria-labelledby={id + "-service"} className="space-y-3">
+        <h3 id={id + "-service"} className="text-base font-semibold tracking-tight">
+          Serviço
+        </h3>
+        <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
+          <legend className="px-1 text-sm font-semibold">
+            Local do fornecimento/prestação do serviço
+          </legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor={id + "-country"}>País</Label>
               <Select
-                value={municipalCode || "unset"}
-                onValueChange={(next) =>
-                  onChange({ nfse_municipal_tax_code: next === "unset" ? "" : next })
-                }
-                disabled={disabled || (!municipalOptions.length && !municipalCode)}
+                value={location}
+                onValueChange={(next) => onLocationChange(next === "abroad" ? "abroad" : "brazil")}
+                disabled={disabled}
               >
-                <SelectTrigger
-                  id={id + "-municipal-tax"}
-                  className="min-h-11 sm:min-h-8"
-                  aria-invalid={Boolean(municipalError)}
-                  aria-describedby={id + "-municipal-tax-hint"}
-                >
-                  <SelectValue>{municipalCode || "Sem código municipal"}</SelectValue>
+                <SelectTrigger id={id + "-country"} className="min-h-11 sm:min-h-8">
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="unset">Sem código municipal</SelectItem>
-                  {municipalCode && !selectedMunicipalOption && (
-                    <SelectItem value={municipalCode} disabled>
-                      {municipalCode} · Código gravado
-                    </SelectItem>
-                  )}
-                  {municipalOptions.map(({ code, description }) => (
-                    <SelectItem key={code} value={code}>
-                      {code} · {description ?? nationalDescriptions[nationalCode]}
-                    </SelectItem>
-                  ))}
+                  <SelectItem value="brazil">Brasil</SelectItem>
+                  <SelectItem value="abroad">Exterior</SelectItem>
                 </SelectContent>
               </Select>
-            ) : (
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={id + "-location-code"}>
+                {location === "brazil"
+                  ? "Município da prestação (código IBGE)"
+                  : "Código ISO do país"}
+              </Label>
               <Input
-                id={id + "-municipal-tax"}
+                id={id + "-location-code"}
+                inputMode={location === "brazil" ? "numeric" : "text"}
+                className="min-h-11 font-mono sm:min-h-8"
+                value={value[locationField]}
+                onChange={(event) => onChange({ [locationField]: event.target.value })}
+                aria-invalid={Boolean(locationError)}
+                aria-describedby={id + "-location-hint"}
+              />
+              <p
+                id={id + "-location-hint"}
+                className={
+                  locationError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                }
+              >
+                {locationError ??
+                  (location === "brazil" ? (uf ? "UF: " + uf : "7 dígitos") : "2 letras, como US")}
+              </p>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
+          <legend className="px-1 text-sm font-semibold">Serviço/fornecimento prestado</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <ContractNfseCodeSelect
+                id={id + "-nfse_national_tax_code"}
+                label="Código de Tributação Nacional"
+                catalog={serviceCatalog.national}
+                value={value.nfse_national_tax_code}
+                onChange={(code) => onChange({ nfse_national_tax_code: code })}
+                requiredMark
+                disabled={disabled}
+                error={
+                  errorFor("nfse_national_tax_code") ??
+                  (checked && !nationalCode
+                    ? "Informe o código de tributação nacional."
+                    : undefined)
+                }
+              />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={id + "-iss-incidence"}>Município de incidência do ISSQN</Label>
+              <Input
+                ref={incidenceInput}
+                id={id + "-iss-incidence"}
                 inputMode="numeric"
                 className="min-h-11 font-mono sm:min-h-8"
-                value={value.nfse_municipal_tax_code}
-                onChange={(event) => onChange({ nfse_municipal_tax_code: event.target.value })}
-                aria-invalid={Boolean(municipalError)}
-                aria-describedby={id + "-municipal-tax-hint"}
+                value={value.nfse_iss_incidence_municipality_code}
+                onChange={(event) =>
+                  onChange({ nfse_iss_incidence_municipality_code: event.target.value })
+                }
+                aria-invalid={Boolean(incidenceError)}
+                aria-describedby={id + "-iss-incidence-hint"}
               />
-            )}
-            <p
-              id={id + "-municipal-tax-hint"}
-              className={
-                municipalError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-              }
-            >
-              {municipalError ?? municipalHint}
-            </p>
+              <p
+                id={id + "-iss-incidence-hint"}
+                className={
+                  incidenceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                }
+              >
+                {incidenceError ?? (isAmericana ? "Americana/SP" : "Código IBGE de 7 dígitos.")}
+              </p>
+              {!isAmericana && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 sm:min-h-8"
+                  onClick={() => {
+                    onChange({ nfse_iss_incidence_municipality_code: AMERICANA_IBGE_CODE });
+                    incidenceInput.current?.focus();
+                  }}
+                >
+                  Usar Americana/SP
+                </Button>
+              )}
+            </div>
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={id + "-municipal-tax"}>Código de Tributação Municipal</Label>
+              {isAmericana ? (
+                <Select
+                  value={municipalCode || "unset"}
+                  onValueChange={(next) =>
+                    onChange({ nfse_municipal_tax_code: next === "unset" ? "" : next })
+                  }
+                  disabled={disabled || (!municipalOptions.length && !municipalCode)}
+                >
+                  <SelectTrigger
+                    id={id + "-municipal-tax"}
+                    className="min-h-11 sm:min-h-8"
+                    aria-invalid={Boolean(municipalError)}
+                    aria-describedby={id + "-municipal-tax-hint"}
+                  >
+                    <SelectValue>{municipalCode || "Sem código municipal"}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unset">Sem código municipal</SelectItem>
+                    {municipalCode && !selectedMunicipalOption && (
+                      <SelectItem value={municipalCode} disabled>
+                        {municipalCode} · Código gravado
+                      </SelectItem>
+                    )}
+                    {municipalOptions.map(({ code, description }) => (
+                      <SelectItem key={code} value={code}>
+                        {code} · {description ?? nationalDescriptions[nationalCode]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id={id + "-municipal-tax"}
+                  inputMode="numeric"
+                  className="min-h-11 font-mono sm:min-h-8"
+                  value={value.nfse_municipal_tax_code}
+                  onChange={(event) => onChange({ nfse_municipal_tax_code: event.target.value })}
+                  aria-invalid={Boolean(municipalError)}
+                  aria-describedby={id + "-municipal-tax-hint"}
+                />
+              )}
+              <p
+                id={id + "-municipal-tax-hint"}
+                className={
+                  municipalError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                }
+              >
+                {municipalError ?? municipalHint}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
+              <ContractNfseCodeSelect
+                id={id + "-nfse_nbs_code"}
+                label="Item da NBS correspondente ao serviço/fornecimento prestado"
+                catalog={serviceCatalog.nbs}
+                value={value.nfse_nbs_code}
+                onChange={(code) => onChange({ nfse_nbs_code: code })}
+                disabled={disabled}
+                error={errorFor("nfse_nbs_code")}
+              />
+            </div>
+            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
+              <ContractNfseCodeSelect
+                id={id + "-ibsCbsCst"}
+                label="Código de Situação Tributária (IBS/CBS)"
+                catalog={ibsCbsCstCatalog}
+                value={parameters.ibsCbsCst}
+                onChange={(code) => onParameterChange("ibsCbsCst", code)}
+                disabled={disabled}
+                error={parameterErrorFor("ibsCbsCst")}
+              />
+              <ContractNfseParameterField
+                label="Código de Classificação Tributária (IBS/CBS)"
+                value={parameters.ibsCbsClassification}
+                onChange={(next) => onParameterChange("ibsCbsClassification", next)}
+                disabled={disabled}
+                error={parameterErrorFor("ibsCbsClassification")}
+              />
+              <ContractNfseParameterField
+                label="Código indicador da operação"
+                value={parameters.ibsCbsOperation}
+                onChange={(next) => onParameterChange("ibsCbsOperation", next)}
+                disabled={disabled}
+                error={parameterErrorFor("ibsCbsOperation")}
+              />
+            </div>
           </div>
-        </div>
-      </fieldset>
+        </fieldset>
+        <ContractNfseDescription
+          value={value.nfse_service_description}
+          onChange={(description) => onChange({ nfse_service_description: description })}
+          disabled={disabled}
+          error={errorFor("nfse_service_description")}
+        />
+      </section>
 
-      <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
-        <legend className="px-1 text-sm font-semibold">Local da prestação</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor={id + "-country"}>País da prestação</Label>
-            <Select
-              value={location}
-              onValueChange={(next) => onLocationChange(next === "abroad" ? "abroad" : "brazil")}
-              disabled={disabled}
-            >
-              <SelectTrigger id={id + "-country"} className="min-h-11 sm:min-h-8">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="brazil">Brasil</SelectItem>
-                <SelectItem value="abroad">Exterior</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={id + "-location-code"}>
-              {location === "brazil" ? "Código IBGE do município" : "Código ISO do país"}
-            </Label>
-            <Input
-              id={id + "-location-code"}
-              inputMode={location === "brazil" ? "numeric" : "text"}
-              className="min-h-11 font-mono sm:min-h-8"
-              value={value[locationField]}
-              onChange={(event) => onChange({ [locationField]: event.target.value })}
-              aria-invalid={Boolean(locationError)}
-              aria-describedby={id + "-location-hint"}
-            />
-            <p
-              id={id + "-location-hint"}
-              className={
-                locationError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-              }
-            >
-              {locationError ??
-                (location === "brazil" ? (uf ? "UF: " + uf : "7 dígitos") : "2 letras, como US")}
-            </p>
-          </div>
-        </div>
-      </fieldset>
+      <section aria-labelledby={id + "-values"} className="space-y-3">
+        <h3 id={id + "-values"} className="text-base font-semibold tracking-tight">
+          Valores
+        </h3>
+        <ContractNfseTaxParameters
+          value={parameters}
+          onChange={onParameterChange}
+          errorFor={parameterErrorFor}
+          issTaxation={value.nfse_iss_taxation}
+          issTaxationField={issTaxationField}
+          issWithholdingField={issWithholdingField}
+          operatorPercentage={operatorPercentage}
+          disabled={disabled}
+        />
+      </section>
 
-      <ContractNfseDescription
-        value={value.nfse_service_description}
-        onChange={(description) => onChange({ nfse_service_description: description })}
-        disabled={disabled}
-        error={errorFor("nfse_service_description")}
-      />
-      <ContractNfseTaxParameters
-        value={parameters}
-        onChange={onParameterChange}
-        issTaxation={value.nfse_iss_taxation}
-        municipalFields={municipalFields}
-        operatorPercentage={operatorPercentage}
-        disabled={disabled}
-        showErrors={visibleErrors}
-      />
       <div className="space-y-2">
         {checked && (
           <p role="status" className="text-sm text-muted-foreground">
-            {!validation.success || !validParameters
+            {!validation.success || !parameterValidation.success
               ? "Revise os campos indicados."
               : missing.length
                 ? "Falta preencher " + missing.join(", ") + "."

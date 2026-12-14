@@ -51,10 +51,9 @@ export function ContractNfseDescription({
   }
 
   return (
-    <fieldset className="min-w-0 space-y-3 rounded-lg border border-border p-3">
-      <legend className="px-1 text-sm font-semibold">Descrição do serviço</legend>
+    <div className="min-w-0 space-y-3 rounded-lg border border-border p-3">
       <div className="space-y-1">
-        <Label htmlFor={id}>Modelo de descrição do serviço</Label>
+        <Label htmlFor={id}>Descrição do serviço/fornecimento</Label>
         <Textarea
           ref={input}
           id={id}
@@ -140,6 +139,6 @@ export function ContractNfseDescription({
           Copiar descrição
         </Button>
       </details>
-    </fieldset>
+    </div>
   );
 }
