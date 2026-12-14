@@ -29,6 +29,10 @@ export const contractNfseSchema = z
         (code) => !code || (/^[A-Z]{2}$/.test(code) && code !== "BR"),
         "Informe o código ISO de um país estrangeiro com duas letras.",
       ),
+    nfse_iss_incidence_municipality_code: optionalCode(
+      /^[0-9]{7}$/,
+      "Informe os 7 dígitos do código IBGE do município de incidência.",
+    ),
     nfse_iss_taxation: z.enum(["", "1", "2", "3", "4"]),
     nfse_iss_withholding: z.enum(["", "1", "2", "3"]),
   })
@@ -49,6 +53,7 @@ export const emptyContractNfse: ContractNfseForm = {
   nfse_service_description: "",
   nfse_service_municipality_code: "",
   nfse_service_country_code: "",
+  nfse_iss_incidence_municipality_code: "",
   nfse_iss_taxation: "",
   nfse_iss_withholding: "",
 };
@@ -65,9 +70,23 @@ export function toContractNfseValues(
     nfse_service_description: value.nfse_service_description || null,
     nfse_service_municipality_code: value.nfse_service_municipality_code || null,
     nfse_service_country_code: value.nfse_service_country_code || null,
+    nfse_iss_incidence_municipality_code: value.nfse_iss_incidence_municipality_code || null,
     nfse_iss_taxation: value.nfse_iss_taxation || null,
     nfse_iss_withholding: value.nfse_iss_withholding || null,
   };
+}
+
+export function applyContractNfsePatch(
+  current: ContractNfseForm,
+  patch: Partial<ContractNfseForm>,
+): ContractNfseForm {
+  const next = { ...current, ...patch };
+  const changedFilters =
+    next.nfse_national_tax_code.trim() !== current.nfse_national_tax_code.trim() ||
+    next.nfse_iss_incidence_municipality_code.trim() !==
+      current.nfse_iss_incidence_municipality_code.trim();
+
+  return changedFilters ? { ...next, nfse_municipal_tax_code: "" } : next;
 }
 
 export function getMissingContractNfseFields(form: ContractNfseForm): string[] {
