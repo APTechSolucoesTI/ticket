@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,12 +21,19 @@ import {
   type ContractNfseForm,
 } from "@/lib/contract-nfse";
 import { fiscalParametersSchema, type FiscalParameters } from "@/lib/contract-nfse-details";
+// API de Localidades do IBGE, consultada em 15/12/2026.
+// https://servicodados.ibge.gov.br/api/v1/localidades/municipios
+import municipalityCatalog from "@/lib/ibge-municipalities.json";
 import { ibsCbsCstCatalog } from "@/lib/nfse-ibs-cbs-cst";
 import { AMERICANA_IBGE_CODE, getMunicipalTaxOptions } from "@/lib/nfse-municipal-tax";
 // Anexo B da documentação técnica da NFS-e Nacional, edição de 22/01/2026.
 import serviceCatalog from "@/lib/nfse-service-catalog.json";
 
 const nationalDescriptions: Readonly<Record<string, string>> = serviceCatalog.national;
+
+const codeAndDescription = (code: string, description: string) => code + " - " + description;
+const nationalCodeAndDescription = (code: string, description: string) =>
+  codeAndDescription(code.replace(/^(\d{2})(\d{2})(\d{2})$/, "$1.$2.$3"), description);
 
 const issFields = [
   {
@@ -110,7 +117,6 @@ export function ContractNfseFields({
   showErrors,
 }: Props) {
   const id = useId();
-  const incidenceInput = useRef<HTMLInputElement>(null);
   const validation = contractNfseSchema.safeParse(value);
   const parameterValidation = fiscalParametersSchema.safeParse(parameters);
   const missing = getMissingContractNfseFields(value);
@@ -136,20 +142,20 @@ export function ContractNfseFields({
   const municipalCode = value.nfse_municipal_tax_code.trim();
   const isAmericana = incidenceCode === AMERICANA_IBGE_CODE;
   const municipalOptions = getMunicipalTaxOptions(incidenceCode, nationalCode);
-  const selectedMunicipalOption = municipalOptions.find((option) => option.code === municipalCode);
+  const municipalCatalog = Object.fromEntries(
+    municipalOptions.map(({ code, description }) => [
+      code,
+      description ?? nationalDescriptions[nationalCode],
+    ]),
+  );
   const incidenceError = errorFor("nfse_iss_incidence_municipality_code");
   const municipalError = errorFor("nfse_municipal_tax_code");
-  const municipalHint = isAmericana
-    ? selectedMunicipalOption
-      ? (selectedMunicipalOption.description ?? nationalDescriptions[nationalCode])
-      : municipalCode
-        ? "Código gravado fora da lista disponível."
-        : !/^[0-9]{6}$/.test(nationalCode)
-          ? "Informe os 6 dígitos do código de tributação nacional."
-          : municipalOptions.length
-            ? "Selecione um código municipal, se aplicável."
-            : "Nenhum código municipal disponível para este código nacional."
-    : "Informe o código municipal, se aplicável.";
+  const municipalHelp =
+    !municipalOptions.length && !municipalCode
+      ? /^[0-9]{6}$/.test(nationalCode)
+        ? "Nenhum código municipal disponível para este código nacional."
+        : "Selecione o Código de Tributação Nacional para consultar os códigos municipais."
+      : undefined;
 
   const [issTaxationField, issWithholdingField] = issFields.map(({ field, label, options }) => (
     <div key={field} className="min-w-0 space-y-1">
@@ -284,12 +290,13 @@ export function ContractNfseFields({
         </fieldset>
         <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
           <legend className="px-1 text-sm font-semibold">Serviço/fornecimento prestado</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="min-w-0 sm:col-span-2">
               <ContractNfseCodeSelect
                 id={id + "-nfse_national_tax_code"}
                 label="Código de Tributação Nacional"
                 catalog={serviceCatalog.national}
+                formatLabel={nationalCodeAndDescription}
                 value={value.nfse_national_tax_code}
                 onChange={(code) => onChange({ nfse_national_tax_code: code })}
                 requiredMark
@@ -302,76 +309,22 @@ export function ContractNfseFields({
                 }
               />
             </div>
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor={id + "-iss-incidence"}>Município de incidência do ISSQN</Label>
-              <Input
-                ref={incidenceInput}
-                id={id + "-iss-incidence"}
-                inputMode="numeric"
-                className="min-h-11 font-mono sm:min-h-8"
-                value={value.nfse_iss_incidence_municipality_code}
-                onChange={(event) =>
-                  onChange({ nfse_iss_incidence_municipality_code: event.target.value })
-                }
-                aria-invalid={Boolean(incidenceError)}
-                aria-describedby={id + "-iss-incidence-hint"}
+            {isAmericana ? (
+              <ContractNfseCodeSelect
+                id={id + "-municipal-tax"}
+                label="Código de Tributação Municipal"
+                catalog={municipalCatalog}
+                value={municipalCode}
+                onChange={(code) => onChange({ nfse_municipal_tax_code: code })}
+                formatLabel={codeAndDescription}
+                emptyLabel="Sem código municipal"
+                disabled={disabled || (!municipalOptions.length && !municipalCode)}
+                error={municipalError}
+                help={municipalHelp}
               />
-              <p
-                id={id + "-iss-incidence-hint"}
-                className={
-                  incidenceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                }
-              >
-                {incidenceError ?? (isAmericana ? "Americana/SP" : "Código IBGE de 7 dígitos.")}
-              </p>
-              {!isAmericana && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-11 sm:min-h-8"
-                  onClick={() => {
-                    onChange({ nfse_iss_incidence_municipality_code: AMERICANA_IBGE_CODE });
-                    incidenceInput.current?.focus();
-                  }}
-                >
-                  Usar Americana/SP
-                </Button>
-              )}
-            </div>
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor={id + "-municipal-tax"}>Código de Tributação Municipal</Label>
-              {isAmericana ? (
-                <Select
-                  value={municipalCode || "unset"}
-                  onValueChange={(next) =>
-                    onChange({ nfse_municipal_tax_code: next === "unset" ? "" : next })
-                  }
-                  disabled={disabled || (!municipalOptions.length && !municipalCode)}
-                >
-                  <SelectTrigger
-                    id={id + "-municipal-tax"}
-                    className="min-h-11 sm:min-h-8"
-                    aria-invalid={Boolean(municipalError)}
-                    aria-describedby={id + "-municipal-tax-hint"}
-                  >
-                    <SelectValue>{municipalCode || "Sem código municipal"}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="unset">Sem código municipal</SelectItem>
-                    {municipalCode && !selectedMunicipalOption && (
-                      <SelectItem value={municipalCode} disabled>
-                        {municipalCode} · Código gravado
-                      </SelectItem>
-                    )}
-                    {municipalOptions.map(({ code, description }) => (
-                      <SelectItem key={code} value={code}>
-                        {code} · {description ?? nationalDescriptions[nationalCode]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
+            ) : (
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor={id + "-municipal-tax"}>Código de Tributação Municipal</Label>
                 <Input
                   id={id + "-municipal-tax"}
                   inputMode="numeric"
@@ -381,17 +334,31 @@ export function ContractNfseFields({
                   aria-invalid={Boolean(municipalError)}
                   aria-describedby={id + "-municipal-tax-hint"}
                 />
-              )}
-              <p
-                id={id + "-municipal-tax-hint"}
-                className={
-                  municipalError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                }
-              >
-                {municipalError ?? municipalHint}
-              </p>
-            </div>
-            <div className="sm:col-span-2">
+                <p
+                  id={id + "-municipal-tax-hint"}
+                  className={
+                    municipalError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                  }
+                >
+                  {municipalError ??
+                    (incidenceCode
+                      ? "Informe o código municipal, se aplicável."
+                      : "Selecione o município de incidência para consultar os códigos disponíveis.")}
+                </p>
+              </div>
+            )}
+            <ContractNfseCodeSelect
+              id={id + "-iss-incidence"}
+              label="Município de incidência do ISSQN"
+              catalog={municipalityCatalog}
+              value={incidenceCode}
+              onChange={(code) => onChange({ nfse_iss_incidence_municipality_code: code })}
+              formatLabel={codeAndDescription}
+              searchPlaceholder="Buscar município por nome ou código…"
+              disabled={disabled}
+              error={incidenceError}
+            />
+            <div className="min-w-0 sm:col-span-2">
               <ContractNfseCodeSelect
                 id={id + "-nfse_nbs_code"}
                 label="Item da NBS correspondente ao serviço/fornecimento prestado"
