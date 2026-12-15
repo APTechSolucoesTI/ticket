@@ -71,4 +71,22 @@ describe('A1 de empresa operadora', () => {
       readA1Certificate(Buffer.from('arquivo sintético'), password),
     ).toThrow(/arquivo/);
   });
+
+  it('valida o MAC e a chave no leitor alternativo de PKCS#12', () => {
+    const nativeReader = jest
+      .spyOn(
+        jest.requireActual<typeof import('node:tls')>('node:tls'),
+        'createSecureContext',
+      )
+      .mockImplementation(() => {
+        throw new Error('Unsupported PKCS12 PFX data');
+      });
+    try {
+      const file = fixture();
+      expect(readA1Certificate(file, password).taxId).toBe(taxId);
+      expect(() => readA1Certificate(file, 'senha-incorreta')).toThrow(/senha/);
+    } finally {
+      nativeReader.mockRestore();
+    }
+  });
 });
