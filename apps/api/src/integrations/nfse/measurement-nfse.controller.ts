@@ -161,7 +161,7 @@ export class MeasurementNfseController {
     let credentials: ReturnType<typeof openDpsSigningCredentials>;
     try {
       const dps = buildMeasurementDps({
-        issuedAt: new Date().toISOString(),
+        issuedAt: new Date().toISOString().slice(0, 19) + '+00:00',
         competence: measurement.competencia,
         series: '100',
         number: String(randomInt(1_000_000_000_000, 99_999_999_999_999)),

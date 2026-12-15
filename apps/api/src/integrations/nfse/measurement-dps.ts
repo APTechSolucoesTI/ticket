@@ -4,7 +4,9 @@ const municipality = z.string().regex(/^\d{7}$/);
 const cnpj = z.string().regex(/^[0-9A-Z]{12}\d{2}$/);
 const money = z.string().regex(/^\d{1,13}\.\d{2}$/);
 const inputSchema = z.object({
-  issuedAt: z.iso.datetime({ offset: true }),
+  issuedAt: z.iso
+    .datetime({ offset: true, precision: 0 })
+    .refine((date) => /[+-]\d{2}:00$/.test(date)),
   competence: z.iso.date(),
   series: z.string().regex(/^\d{1,4}$|^[0-8]\d{4}$/),
   number: z.string().regex(/^[1-9]\d{0,14}$/),
