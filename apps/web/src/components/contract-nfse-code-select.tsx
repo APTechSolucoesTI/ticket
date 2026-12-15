@@ -83,6 +83,7 @@ export function ContractNfseCodeSelect({
           id={id}
           className="min-h-11 sm:min-h-8"
           aria-invalid={Boolean(error)}
+          aria-errormessage={error ? id + "-hint" : undefined}
           aria-describedby={describedBy || undefined}
         >
           <SelectValue

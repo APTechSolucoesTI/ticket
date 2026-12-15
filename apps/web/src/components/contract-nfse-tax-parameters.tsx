@@ -68,6 +68,7 @@ export function ContractNfseParameterField({
             id={id}
             className="min-h-11 sm:min-h-8"
             aria-invalid={Boolean(error)}
+            aria-errormessage={errorId}
             aria-describedby={errorId}
           >
             <SelectValue />
@@ -90,6 +91,7 @@ export function ContractNfseParameterField({
           onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
           aria-invalid={Boolean(error)}
+          aria-errormessage={errorId}
           aria-describedby={errorId}
         />
       )}

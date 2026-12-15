@@ -61,6 +61,7 @@ import { formatCurrency } from "@/lib/number-format";
 import { ContractAllocationEditor } from "@/components/contract-allocation-editor";
 import {
   contractNfseSchema,
+  getMissingContractNfseFields,
   applyContractNfsePatch,
   emptyContractNfse,
   SERVICE_INVOICE_BILLING_TYPE,
@@ -178,6 +179,7 @@ const schema = z
     tipo_medicao: z.enum(["mensal", "trimestral", "semestral", "anual", "unica"]),
     billing_type: z.enum(["service_invoice", "invoice", "simple_receipt"]),
     nfse: contractNfseSchema,
+    nfseLocation: z.enum(["brazil", "abroad"]),
     nfseParameters: fiscalParametersSchema,
     collection_type: z.enum(["boleto_pf", "boleto_inter_pj", "carteira"]),
     tipo_vencimento: z.enum(["fixo", "util"]),
@@ -192,6 +194,11 @@ const schema = z
     cost_center_id: z.string().uuid().nullable(),
   })
   .superRefine((value, context) => {
+    if (value.billing_type === SERVICE_INVOICE_BILLING_TYPE) {
+      for (const [field, message] of getMissingContractNfseFields(value.nfse, value.nfseLocation)) {
+        context.addIssue({ code: "custom", path: ["nfse", field], message });
+      }
+    }
     if (Boolean(value.financial_category_id) !== Boolean(value.cost_center_id)) {
       context.addIssue({
         code: "custom",
@@ -697,7 +704,7 @@ function ContractDialog({
     cost_center_id: "",
   });
   const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
-  const [showNfseErrors, setShowNfseErrors] = useState(false);
+  const [nfseValidationAttempt, setNfseValidationAttempt] = useState(0);
   const [contractTab, setContractTab] = useState("cadastro");
   const hydratedEquipmentLinksFor = useRef<string | null>(null);
 
@@ -906,7 +913,7 @@ function ContractDialog({
   useEffect(() => {
     if (!open) return;
     resetSave();
-    setShowNfseErrors(false);
+    setNfseValidationAttempt(0);
     setContractTab("cadastro");
     setForm({
       numero_contrato: editing?.numero_contrato ?? "",
@@ -1080,7 +1087,10 @@ function ContractDialog({
           <Tabs
             key={editing?.id ?? "new"}
             value={contractTab}
-            onValueChange={setContractTab}
+            onValueChange={(tab) => {
+              setContractTab(tab);
+              setNfseValidationAttempt(0);
+            }}
             className="min-w-0"
           >
             <TabsList
@@ -1122,13 +1132,9 @@ function ContractDialog({
                   cost_center_id: form.cost_center_id || null,
                 });
                 if (!r.success) {
-                  setShowNfseErrors(true);
                   if (["nfse", "nfseParameters"].includes(String(r.error.issues[0]?.path[0]))) {
+                    setNfseValidationAttempt((attempt) => attempt + 1);
                     setContractTab("nfse");
-                    const contractForm = e.currentTarget;
-                    requestAnimationFrame(() =>
-                      contractForm.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
-                    );
                   } else {
                     setContractTab("cadastro");
                     toast.error(getValidationErrorMessage(r.error));
@@ -1760,7 +1766,7 @@ function ContractDialog({
                       }))
                     }
                     disabled={readOnly || save.isPending}
-                    showErrors={showNfseErrors}
+                    validationAttempt={nfseValidationAttempt}
                   />
                 </TabsContent>
               )}

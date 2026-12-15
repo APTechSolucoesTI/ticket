@@ -63,6 +63,7 @@ export function ContractNfseDescription({
           readOnly={disabled}
           onChange={(event) => onChange(event.target.value)}
           aria-invalid={Boolean(error)}
+          aria-errormessage={error ? id + "-error" : undefined}
           aria-describedby={error ? id + "-error" : undefined}
         />
         {error && (
