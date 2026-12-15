@@ -16,7 +16,7 @@ import type { AuthenticatedRequest } from '../../auth/supabase-auth.guard';
 import { SecretsService } from '../../crypto/secrets.service';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dispatchMeasurementDps } from './dispatch-measurement-dps';
-import { buildMeasurementDps } from './measurement-dps';
+import { buildMeasurementDps, fiscalTimestamp } from './measurement-dps';
 import { readA1Certificate } from './read-a1-certificate';
 import { openDpsSigningCredentials, signDps } from './sign-dps';
 
@@ -42,26 +42,6 @@ const reservationSchema = z.object({
   status: z.string(),
   chave_acesso: z.string().nullable(),
 });
-
-function fiscalTimestamp() {
-  const formatter = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-    timeZoneName: 'longOffset',
-  });
-  const parts = Object.fromEntries(
-    formatter
-      .formatToParts(new Date(Date.now() - 15_000))
-      .map(({ type, value }) => [type, value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${parts.timeZoneName.replace('GMT', '')}`;
-}
 
 @Controller('measurements')
 export class MeasurementNfseController {
@@ -184,7 +164,7 @@ export class MeasurementNfseController {
     let credentials: ReturnType<typeof openDpsSigningCredentials>;
     try {
       const dps = buildMeasurementDps({
-        issuedAt: fiscalTimestamp(),
+        issuedAt: fiscalTimestamp(Date.now() - 15_000),
         competence: measurement.competencia,
         series: '100',
         number: String(randomInt(1_000_000_000_000, 99_999_999_999_999)),
