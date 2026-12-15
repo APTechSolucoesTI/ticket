@@ -12,6 +12,11 @@ create table apticket.operating_company_nfse_certificates (
 );
 
 alter table apticket.operating_company_nfse_certificates enable row level security;
+create policy apticket_session_required on apticket.operating_company_nfse_certificates
+  as restrictive for all to authenticated
+  using ((select apticket_auth_private.session_is_current()))
+  with check ((select apticket_auth_private.session_is_current()));
+
 revoke all on apticket.operating_company_nfse_certificates from public, anon, authenticated;
 grant select, insert, update, delete on apticket.operating_company_nfse_certificates to service_role;
 
