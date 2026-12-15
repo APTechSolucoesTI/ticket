@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { RequestOptions } from 'node:https';
 import { gunzipSync } from 'node:zlib';
 import { sendSignedDpsToHomologacao } from './sefin-homologacao';
 
@@ -8,7 +9,11 @@ describe('SEFIN em produção restrita', () => {
     const https = jest.requireActual<typeof import('node:https')>('node:https');
     const request = jest.spyOn(https, 'request');
     const end = jest.fn();
-    request.mockImplementationOnce(((url: URL, options, callback) => {
+    request.mockImplementationOnce(((
+      url: URL,
+      options: RequestOptions,
+      callback: (response: EventEmitter) => void,
+    ) => {
       expect(url.host).toBe('sefin.producaorestrita.nfse.gov.br');
       expect(url.pathname).toBe('/API/SefinNacional/nfse');
       expect(options).toMatchObject({
@@ -28,7 +33,7 @@ describe('SEFIN em produção restrita', () => {
         response.emit('end');
       });
       return Object.assign(new EventEmitter(), { end });
-    }) as typeof https.request);
+    }) as unknown as typeof https.request);
     try {
       await expect(
         sendSignedDpsToHomologacao(xml, {
