@@ -24,7 +24,7 @@ describe('SEFIN em produção restrita', () => {
       });
       const response = Object.assign(new EventEmitter(), { statusCode: 201 });
       end.mockImplementationOnce((body: string) => {
-        const { dpsXmlGZipB64 } = JSON.parse(body);
+        const { dpsXmlGZipB64 } = JSON.parse(body) as { dpsXmlGZipB64: string };
         expect(
           gunzipSync(Buffer.from(dpsXmlGZipB64, 'base64')).toString(),
         ).toBe(xml);

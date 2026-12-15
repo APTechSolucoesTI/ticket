@@ -55,7 +55,6 @@ export function signDps(
   const signature = new SignedXml({
     privateKey: credentials.key,
     publicCert: credentials.cert,
-    getKeyInfoContent: SignedXml.getKeyInfoContent,
     canonicalizationAlgorithm: c14n,
     signatureAlgorithm: 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256',
   });
