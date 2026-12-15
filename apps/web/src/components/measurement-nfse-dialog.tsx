@@ -36,6 +36,7 @@ export function MeasurementNfseDialog({ contractId, measurement, onClose }: Prop
   const [issuerMunicipality, setIssuerMunicipality] = useState("");
   const [approximateRate, setApproximateRate] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [omitMunicipalTaxCode, setOmitMunicipalTaxCode] = useState(false);
   const emission = useMutation({
     mutationFn: () =>
       backendClient.post<{
@@ -47,6 +48,7 @@ export function MeasurementNfseDialog({ contractId, measurement, onClose }: Prop
         approximateRate: Number(approximateRate.replace(",", ".")).toFixed(2),
         confirmSimpleNational: confirmed,
         confirmNoPisCofinsWithholding: confirmed,
+        omitMunicipalTaxCode,
       }),
   });
   const configuration = useQuery({
@@ -178,6 +180,16 @@ export function MeasurementNfseDialog({ contractId, measurement, onClose }: Prop
                 Confirmo o regime ME/EPP com apuração pelo Simples Nacional, sem regime especial ou
                 retenção de PIS/Cofins.
               </label>
+              {form.nfse_municipal_tax_code && (
+                <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={omitMunicipalTaxCode}
+                    onChange={(e) => setOmitMunicipalTaxCode(e.target.checked)}
+                  />
+                  Enviar sem código de tributação municipal em homologação
+                </label>
+              )}
             </div>
           )}
         {emission.error && (

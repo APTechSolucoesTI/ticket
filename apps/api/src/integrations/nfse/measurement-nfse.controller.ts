@@ -28,6 +28,7 @@ const settings = z.strictObject({
     .refine((rate) => Number(rate) <= 100),
   confirmSimpleNational: z.literal(true),
   confirmNoPisCofinsWithholding: z.literal(true),
+  omitMunicipalTaxCode: z.boolean().default(false),
 });
 const certificateBundle = z.object({
   tenantId: z.string(),
@@ -38,7 +39,29 @@ const certificateBundle = z.object({
 const reservationSchema = z.object({
   reservada_agora: z.boolean(),
   dps_id: z.string(),
+  status: z.string(),
+  chave_acesso: z.string().nullable(),
 });
+
+function fiscalTimestamp() {
+  const formatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'longOffset',
+  });
+  const parts = Object.fromEntries(
+    formatter
+      .formatToParts(new Date(Date.now() - 15_000))
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${parts.timeZoneName.replace('GMT', '')}`;
+}
 
 @Controller('measurements')
 export class MeasurementNfseController {
@@ -161,7 +184,7 @@ export class MeasurementNfseController {
     let credentials: ReturnType<typeof openDpsSigningCredentials>;
     try {
       const dps = buildMeasurementDps({
-        issuedAt: new Date().toISOString().slice(0, 19) + '+00:00',
+        issuedAt: fiscalTimestamp(),
         competence: measurement.competencia,
         series: '100',
         number: String(randomInt(1_000_000_000_000, 99_999_999_999_999)),
@@ -171,7 +194,9 @@ export class MeasurementNfseController {
         customerDocument,
         customerName: customer.data.name,
         nationalTaxCode: contract.nfse_national_tax_code ?? '',
-        municipalTaxCode: contract.nfse_municipal_tax_code || undefined,
+        municipalTaxCode: configuration.data.omitMunicipalTaxCode
+          ? undefined
+          : contract.nfse_municipal_tax_code || undefined,
         nbs: contract.nfse_nbs_code || undefined,
         description: (contract.nfse_service_description ?? '').replace(
           /\{(COMPETENCIA|VENCIMENTO|VALOR_MEDICAO)\}/g,
@@ -223,7 +248,14 @@ export class MeasurementNfseController {
             throw new ServiceUnavailableException(
               'Não foi possível reservar a emissão.',
             );
-          return { dpsId: row.data.dps_id, created: row.data.reservada_agora };
+          return {
+            dpsId: row.data.dps_id,
+            created: row.data.reservada_agora,
+            authorizedKey:
+              row.data.status === 'autorizada'
+                ? (row.data.chave_acesso ?? undefined)
+                : undefined,
+          };
         },
         record: async (dpsId, result) => {
           const authorized = result.status === 'autorizada' ? result : null;
