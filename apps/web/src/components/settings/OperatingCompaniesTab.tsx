@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Building2, Eye, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
+import { OperatingCompanyNfseCertificate } from "@/components/settings/OperatingCompanyNfseCertificate";
 import { ConfigurableTable, type ListColumn } from "@/components/configurable-table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/data-state";
 import {
@@ -553,12 +554,13 @@ function OperatingCompanyDialog({
             }}
           >
             <Tabs defaultValue="dados">
-              <TabsList className="grid w-full grid-cols-3">
+              <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
                 <TabsTrigger value="dados">Dados</TabsTrigger>
                 <TabsTrigger value="endereco">Endereço</TabsTrigger>
                 <TabsTrigger value="atividades">
                   Atividades{form.cnaes.length ? ` (${form.cnaes.length})` : ""}
                 </TabsTrigger>
+                <TabsTrigger value="integracao-fiscal">Integração fiscal</TabsTrigger>
               </TabsList>
               <TabsContent value="dados" className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="sm:col-span-2 lg:col-span-4">
@@ -797,6 +799,19 @@ function OperatingCompanyDialog({
                     title="Nenhum CNAE carregado"
                     description="Consulte um CNPJ válido na aba Dados."
                   />
+                )}
+              </TabsContent>
+              <TabsContent value="integracao-fiscal" className="mt-4">
+                {editing ? (
+                  <OperatingCompanyNfseCertificate
+                    key={editing.id}
+                    companyId={editing.id}
+                    readOnly={readOnly}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Salve a empresa operadora para vincular o certificado A1.
+                  </p>
                 )}
               </TabsContent>
             </Tabs>

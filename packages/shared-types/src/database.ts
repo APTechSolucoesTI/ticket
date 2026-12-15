@@ -1329,6 +1329,44 @@ export type Database = {
         ];
       };
       // Generated from the deployed apticket schema.
+      operating_company_nfse_certificates: {
+        Row: {
+          operating_company_id: string;
+          tenant_id: string;
+          certificate_tax_id: string;
+          expires_at: string;
+          encrypted_bundle: string;
+          updated_at: string;
+          updated_by: string;
+        };
+        Insert: {
+          operating_company_id: string;
+          tenant_id: string;
+          certificate_tax_id: string;
+          expires_at: string;
+          encrypted_bundle: string;
+          updated_at?: string;
+          updated_by: string;
+        };
+        Update: {
+          operating_company_id?: string;
+          tenant_id?: string;
+          certificate_tax_id?: string;
+          expires_at?: string;
+          encrypted_bundle?: string;
+          updated_at?: string;
+          updated_by?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "nfse_certificates_company_tenant_fkey";
+            columns: ["operating_company_id", "tenant_id"];
+            isOneToOne: true;
+            referencedRelation: "operating_companies";
+            referencedColumns: ["id", "tenant_id"];
+          },
+        ];
+      };
       operating_companies: {
         Row: {
           address_city: string | null;
