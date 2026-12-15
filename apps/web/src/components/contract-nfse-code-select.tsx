@@ -20,6 +20,10 @@ type Props = {
   onChange: (value: string) => void;
   disabled: boolean;
   requiredMark?: boolean;
+  formatLabel?: (code: string, description: string) => string;
+  emptyLabel?: string;
+  searchPlaceholder?: string;
+  help?: string;
   error?: string;
 };
 
@@ -31,6 +35,10 @@ export function ContractNfseCodeSelect({
   onChange,
   disabled,
   requiredMark,
+  formatLabel,
+  emptyLabel = "A definir",
+  searchPlaceholder = "Buscar por código ou descrição…",
+  help,
   error,
 }: Props) {
   const [search, setSearch] = useState("");
@@ -53,7 +61,11 @@ export function ContractNfseCodeSelect({
   if (!query && code && description && !visibleOptions.some(([option]) => option === code)) {
     visibleOptions.unshift([code, description]);
   }
-  const hint = error ?? description;
+  const selectedLabel = formatLabel && code && description ? formatLabel(code, description) : "";
+  const hint = error ?? help ?? (formatLabel ? undefined : description);
+  const describedBy = [selectedLabel && id + "-selection", hint && id + "-hint"]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className="min-w-0 space-y-1">
@@ -71,23 +83,28 @@ export function ContractNfseCodeSelect({
           id={id}
           className="min-h-11 sm:min-h-8"
           aria-invalid={Boolean(error)}
-          aria-describedby={hint ? id + "-hint" : undefined}
+          aria-describedby={describedBy || undefined}
         >
-          <SelectValue>{code || "A definir"}</SelectValue>
+          <SelectValue
+            id={selectedLabel ? id + "-selection" : undefined}
+            title={selectedLabel || undefined}
+          >
+            {selectedLabel || code || emptyLabel}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent
           aria-label={"Selecionar " + label.toLocaleLowerCase("pt-BR")}
-          searchPlaceholder="Buscar por código ou descrição…"
+          searchPlaceholder={searchPlaceholder}
           search={{ value: search, onValueChange: setSearch, maxLength: 100 }}
         >
-          {filterOption("A definir", term) > 0 && (
+          {filterOption(emptyLabel, term) > 0 && (
             <>
-              <SelectItem value="unset">A definir</SelectItem>
+              <SelectItem value="unset">{emptyLabel}</SelectItem>
             </>
           )}
           {visibleOptions.map(([option, text]) => (
             <SelectItem key={option} value={option}>
-              {option} · {text}
+              {formatLabel ? formatLabel(option, text) : option + " · " + text}
             </SelectItem>
           ))}
           {matches.length > visibleOptionLimit && (
