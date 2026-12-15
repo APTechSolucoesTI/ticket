@@ -116,6 +116,7 @@ export function buildMeasurementDps(data: z.input<typeof inputSchema>) {
     '</totTrib></trib></valores>';
 
   const xml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
     '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">' +
     '<infDPS Id="' +
     id +
