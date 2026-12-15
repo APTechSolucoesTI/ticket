@@ -10,6 +10,7 @@ import { EmailModule } from './channels/email/email.module';
 import { WhatsappModule } from './channels/whatsapp/whatsapp.module';
 import { ChatModule } from './channels/chat/chat.module';
 import { InterModule } from './integrations/inter/inter.module';
+import { NfseCertificatesModule } from './integrations/nfse/nfse-certificates.module';
 import { FinanceModule } from './finance/finance.module';
 import { AutomationsModule } from './automations/automations.module';
 import { FilesModule } from './files/files.module';
@@ -28,6 +29,7 @@ import { VaultModule } from './vault/vault.module';
     WhatsappModule,
     ChatModule,
     InterModule,
+    NfseCertificatesModule,
     FinanceModule,
     AutomationsModule,
     VaultModule,
