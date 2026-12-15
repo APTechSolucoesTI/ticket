@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { sendSignedDpsToHomologacao } from './sefin-homologacao';
 
 const authorization = z.object({
+  tipoAmbiente: z.literal(2),
+  idDps: z.string(),
   chaveAcesso: z.string().regex(/^\d{9}[0-9A-Z]{14}\d{22}[0-9A-Z]{4}\d$/),
   nfseXmlGZipB64: z.string().min(1),
 });
@@ -37,7 +39,12 @@ export async function dispatchMeasurementDps(
       credentials,
     );
     const parsed = authorization.safeParse(response.body);
-    if (response.status >= 200 && response.status < 300 && parsed.success) {
+    if (
+      response.status >= 200 &&
+      response.status < 300 &&
+      parsed.success &&
+      parsed.data.idDps === dps.id
+    ) {
       result = {
         status: 'autorizada',
         chave: parsed.data.chaveAcesso,
