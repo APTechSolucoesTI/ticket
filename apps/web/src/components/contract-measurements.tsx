@@ -187,9 +187,11 @@ export function ContractMeasurements({
       });
     },
     onSuccess: () => {
-      toast.success("Medição cancelada e justificativa registrada.");
+      toast.success("Medição cancelada. A competência está disponível para nova medição.");
       closeCancelDialog();
       void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: ["measurement-receivables"] });
+      void queryClient.invalidateQueries({ queryKey: ["cash-flow"] });
     },
     onError: (error: Error) =>
       toast.error(getUserFacingError(error, "Não foi possível cancelar a medição.")),
@@ -399,8 +401,8 @@ export function ContractMeasurements({
 
                   <div className="flex flex-col gap-2 border-t pt-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      {canGenerate && measurement.status === "gerada" && (
-                        <>
+                      {canGenerate &&
+                        (measurement.status === "gerada" || measurement.status === "aprovada") && (
                           <Button
                             type="button"
                             size="sm"
@@ -411,45 +413,48 @@ export function ContractMeasurements({
                             <Ban className="h-4 w-4" />
                             Cancelar medição
                           </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="bg-emerald-600 text-white hover:bg-emerald-700"
-                            onClick={() => setApproveTarget(measurement)}
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
-                            Aprovar medição
-                          </Button>
-                        </>
+                        )}
+                      {canGenerate && measurement.status === "gerada" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="bg-emerald-600 text-white hover:bg-emerald-700"
+                          onClick={() => setApproveTarget(measurement)}
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          Aprovar medição
+                        </Button>
                       )}
                     </div>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          window.open(`/measurement-report/${measurement.report_token}`, "_blank")
-                        }
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                        Abrir boletim
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          window.open(
-                            `/measurement-report/${measurement.report_token}?print=1`,
-                            "_blank",
-                          )
-                        }
-                      >
-                        <Printer className="h-4 w-4" />
-                        Imprimir boletim
-                      </Button>
-                    </div>
+                    {measurement.status !== "cancelada" && (
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            window.open(`/measurement-report/${measurement.report_token}`, "_blank")
+                          }
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                          Abrir boletim
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            window.open(
+                              `/measurement-report/${measurement.report_token}?print=1`,
+                              "_blank",
+                            )
+                          }
+                        >
+                          <Printer className="h-4 w-4" />
+                          Imprimir boletim
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </details>
@@ -537,7 +542,8 @@ export function ContractMeasurements({
               <strong className="text-foreground">
                 {approveTarget ? money.format(Number(approveTarget.valor_total)) : ""}
               </strong>{" "}
-              no Financeiro. A medição não poderá ser cancelada depois desta etapa.
+              no Financeiro. Se a cobrança ainda estiver a faturar, o cancelamento da medição também
+              cancela a conta.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

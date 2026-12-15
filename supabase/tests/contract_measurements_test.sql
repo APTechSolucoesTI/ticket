@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, apticket, pg_catalog;
-select plan(36);
+select plan(40);
 -- National calendar is reference data, not part of a schema-only snapshot.
 insert into apticket.feriados(tenant_id,data,nome,abrangencia)
 values(null,'2026-09-07','Independência do Brasil','nacional') on conflict do nothing;
@@ -398,6 +398,34 @@ select ok(
     'EXECUTE'
   ),
   'usuário autenticado autorizado pode executar a aprovação'
+);
+
+select is(
+  (select (apticket.cancelar_medicao_contrato_confirmada(
+    id, 'Correção da medição aprovada.',
+    '12000000-0000-0000-0000-000000000001', tenant_id
+  )).status::text from apticket.medicoes_contrato
+   where contrato_id = '31000000-0000-0000-0000-000000000001'),
+  'cancelada', 'cancela a medição aprovada com cobrança a faturar'
+);
+
+select ok(
+  (select status_cobranca = 'cancelado' and valor_aberto = 0
+   from apticket.contas_receber where contrato_id = '31000000-0000-0000-0000-000000000001'),
+  'cancela e zera o saldo da conta vinculada'
+);
+
+select ok(
+  (select apticket.get_contract_measurement_report_by_token(report_token) is null
+   from apticket.medicoes_contrato where contrato_id = '31000000-0000-0000-0000-000000000001'),
+  'invalida o link público do boletim cancelado'
+);
+
+select is(
+  (apticket.gerar_medicoes_contrato(
+    '31000000-0000-0000-0000-000000000001', '2026-09-01', true
+  ) ->> 'geradas')::integer,
+  1, 'gera outra medição para a competência cancelada'
 );
 
 select * from finish();
