@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { useEffect, useId, useRef, useState } from "react";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -35,6 +35,9 @@ const codeAndDescription = (code: string, description: string) => code + " - " +
 const nationalCodeAndDescription = (code: string, description: string) =>
   codeAndDescription(code.replace(/^(\d{2})(\d{2})(\d{2})$/, "$1.$2.$3"), description);
 
+const nbsCodeAndDescription = (code: string, description: string) =>
+  codeAndDescription(code.replace(/^(\d)(\d{4})(\d{2})(\d{2})$/, "$1.$2.$3.$4"), description);
+
 const issFields = [
   {
     field: "nfse_iss_taxation",
@@ -57,36 +60,6 @@ const issFields = [
   },
 ] as const;
 
-const ufByIbgePrefix: Readonly<Record<string, string>> = {
-  "11": "RO",
-  "12": "AC",
-  "13": "AM",
-  "14": "RR",
-  "15": "PA",
-  "16": "AP",
-  "17": "TO",
-  "21": "MA",
-  "22": "PI",
-  "23": "CE",
-  "24": "RN",
-  "25": "PB",
-  "26": "PE",
-  "27": "AL",
-  "28": "SE",
-  "29": "BA",
-  "31": "MG",
-  "32": "ES",
-  "33": "RJ",
-  "35": "SP",
-  "41": "PR",
-  "42": "SC",
-  "43": "RS",
-  "50": "MS",
-  "51": "MT",
-  "52": "GO",
-  "53": "DF",
-};
-
 type Props = {
   value: ContractNfseForm;
   parameters: FiscalParameters;
@@ -99,7 +72,7 @@ type Props = {
   operatorPercentage: number | null;
   customer: string | undefined;
   disabled: boolean;
-  showErrors: boolean;
+  validationAttempt: number;
 };
 
 export function ContractNfseFields({
@@ -114,28 +87,47 @@ export function ContractNfseFields({
   operatorPercentage,
   customer,
   disabled,
-  showErrors,
+  validationAttempt,
 }: Props) {
   const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const errorAnchor = useRef<HTMLElement>(null);
+  const [feedback, setFeedback] = useState<{ attempt: number; message: string } | null>(null);
   const validation = contractNfseSchema.safeParse(value);
   const parameterValidation = fiscalParametersSchema.safeParse(parameters);
-  const missing = getMissingContractNfseFields(value);
+  const requiredErrors = new Map<keyof ContractNfseForm, string>(
+    getMissingContractNfseFields(value, location),
+  );
   const issues = validation.success ? [] : validation.error.issues;
-  const [checked, setChecked] = useState(false);
-  const visibleErrors = showErrors || checked;
   const errorFor = (field: keyof ContractNfseForm) =>
-    visibleErrors ? issues.find((issue) => issue.path[0] === field)?.message : undefined;
+    validationAttempt
+      ? (issues.find((issue) => issue.path[0] === field)?.message ?? requiredErrors.get(field))
+      : undefined;
   const parameterErrorFor = (field: keyof FiscalParameters) =>
-    visibleErrors && !parameterValidation.success
+    validationAttempt && !parameterValidation.success
       ? parameterValidation.error.issues.find((issue) => issue.path[0] === field)?.message
       : undefined;
+
+  useEffect(() => {
+    if (!validationAttempt) return;
+    const frame = requestAnimationFrame(() => {
+      const field = panel.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      if (!field) return;
+      field.focus();
+      errorAnchor.current = field;
+      const errorId = field.getAttribute("aria-errormessage");
+      const message = errorId && document.getElementById(errorId)?.textContent;
+      setFeedback({
+        attempt: validationAttempt,
+        message: message || "Revise os campos indicados antes de salvar o contrato.",
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [validationAttempt]);
+
   const locationField =
     location === "abroad" ? "nfse_service_country_code" : "nfse_service_municipality_code";
   const locationError = errorFor(locationField);
-  const uf =
-    value.nfse_service_municipality_code.length === 7
-      ? ufByIbgePrefix[value.nfse_service_municipality_code.slice(0, 2)]
-      : undefined;
 
   const incidenceCode = value.nfse_iss_incidence_municipality_code.trim();
   const nationalCode = value.nfse_national_tax_code.trim();
@@ -157,37 +149,52 @@ export function ContractNfseFields({
         : "Selecione o Código de Tributação Nacional para consultar os códigos municipais."
       : undefined;
 
-  const [issTaxationField, issWithholdingField] = issFields.map(({ field, label, options }) => (
-    <div key={field} className="min-w-0 space-y-1">
-      <Label htmlFor={id + "-" + field}>{label}</Label>
-      <Select
-        value={value[field] || "unset"}
-        onValueChange={(next) => {
-          onChange({ [field]: next === "unset" ? "" : next });
-          if (field === "nfse_iss_taxation") {
-            if (next !== "1") onParameterChange("issRate", "");
-            if (next !== "2") onParameterChange("issImmunity", "");
-          }
-        }}
-        disabled={disabled}
-      >
-        <SelectTrigger id={id + "-" + field} className="min-h-11 sm:min-h-8">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="unset">A definir</SelectItem>
-          {options.map(([option, text]) => (
-            <SelectItem key={option} value={option}>
-              {text}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  ));
+  const [issTaxationField, issWithholdingField] = issFields.map(({ field, label, options }) => {
+    const fieldId = id + "-" + field;
+    const error = errorFor(field);
+    return (
+      <div key={field} className="min-w-0 space-y-1">
+        <Label htmlFor={fieldId}>{label}</Label>
+        <Select
+          value={value[field] || "unset"}
+          onValueChange={(next) => {
+            onChange({ [field]: next === "unset" ? "" : next });
+            if (field === "nfse_iss_taxation") {
+              if (next !== "1") onParameterChange("issRate", "");
+              if (next !== "2") onParameterChange("issImmunity", "");
+            }
+          }}
+          disabled={disabled}
+        >
+          <SelectTrigger
+            id={fieldId}
+            className="min-h-11 sm:min-h-8"
+            aria-invalid={Boolean(error)}
+            aria-errormessage={error ? fieldId + "-error" : undefined}
+            aria-describedby={error ? fieldId + "-error" : undefined}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unset">A definir</SelectItem>
+            {options.map(([option, text]) => (
+              <SelectItem key={option} value={option}>
+                {text}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {error && (
+          <p id={fieldId + "-error"} className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  });
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div ref={panel} className="min-w-0 space-y-6" onInput={() => setFeedback(null)}>
       <header>
         <h2 className="text-base font-semibold tracking-tight">Configuração fiscal</h2>
         <p className="text-sm text-muted-foreground">
@@ -261,31 +268,41 @@ export function ContractNfseFields({
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor={id + "-location-code"}>
-                {location === "brazil"
-                  ? "Município da prestação (código IBGE)"
-                  : "Código ISO do país"}
-              </Label>
-              <Input
+            {location === "brazil" ? (
+              <ContractNfseCodeSelect
                 id={id + "-location-code"}
-                inputMode={location === "brazil" ? "numeric" : "text"}
-                className="min-h-11 font-mono sm:min-h-8"
-                value={value[locationField]}
-                onChange={(event) => onChange({ [locationField]: event.target.value })}
-                aria-invalid={Boolean(locationError)}
-                aria-describedby={id + "-location-hint"}
+                label="Município da prestação (código IBGE)"
+                catalog={municipalityCatalog}
+                value={value.nfse_service_municipality_code}
+                onChange={(code) => onChange({ nfse_service_municipality_code: code })}
+                formatLabel={codeAndDescription}
+                searchPlaceholder="Buscar município por nome ou código…"
+                requiredMark
+                disabled={disabled}
+                error={locationError}
               />
-              <p
-                id={id + "-location-hint"}
-                className={
-                  locationError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                }
-              >
-                {locationError ??
-                  (location === "brazil" ? (uf ? "UF: " + uf : "7 dígitos") : "2 letras, como US")}
-              </p>
-            </div>
+            ) : (
+              <div className="space-y-1">
+                <Label htmlFor={id + "-location-code"}>Código ISO do país *</Label>
+                <Input
+                  id={id + "-location-code"}
+                  className="min-h-11 font-mono sm:min-h-8"
+                  value={value.nfse_service_country_code}
+                  onChange={(event) => onChange({ nfse_service_country_code: event.target.value })}
+                  aria-invalid={Boolean(locationError)}
+                  aria-errormessage={locationError ? id + "-location-hint" : undefined}
+                  aria-describedby={id + "-location-hint"}
+                />
+                <p
+                  id={id + "-location-hint"}
+                  className={
+                    locationError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                  }
+                >
+                  {locationError ?? "2 letras, como US"}
+                </p>
+              </div>
+            )}
           </div>
         </fieldset>
         <fieldset disabled={disabled} className="min-w-0 rounded-lg border border-border p-3">
@@ -301,12 +318,7 @@ export function ContractNfseFields({
                 onChange={(code) => onChange({ nfse_national_tax_code: code })}
                 requiredMark
                 disabled={disabled}
-                error={
-                  errorFor("nfse_national_tax_code") ??
-                  (checked && !nationalCode
-                    ? "Informe o código de tributação nacional."
-                    : undefined)
-                }
+                error={errorFor("nfse_national_tax_code")}
               />
             </div>
             {isAmericana ? (
@@ -332,6 +344,7 @@ export function ContractNfseFields({
                   value={value.nfse_municipal_tax_code}
                   onChange={(event) => onChange({ nfse_municipal_tax_code: event.target.value })}
                   aria-invalid={Boolean(municipalError)}
+                  aria-errormessage={municipalError ? id + "-municipal-tax-hint" : undefined}
                   aria-describedby={id + "-municipal-tax-hint"}
                 />
                 <p
@@ -363,6 +376,8 @@ export function ContractNfseFields({
                 id={id + "-nfse_nbs_code"}
                 label="Item da NBS correspondente ao serviço/fornecimento prestado"
                 catalog={serviceCatalog.nbs}
+                formatLabel={nbsCodeAndDescription}
+                requiredMark
                 value={value.nfse_nbs_code}
                 onChange={(code) => onChange({ nfse_nbs_code: code })}
                 disabled={disabled}
@@ -420,20 +435,27 @@ export function ContractNfseFields({
         />
       </section>
 
-      <div className="space-y-2">
-        {checked && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {!validation.success || !parameterValidation.success
-              ? "Revise os campos indicados."
-              : missing.length
-                ? "Falta preencher " + missing.join(", ") + "."
-                : "Os campos básicos foram preenchidos e os formatos são válidos."}
-          </p>
-        )}
-        <Button type="button" variant="outline" onClick={() => setChecked(true)}>
-          Validar configuração
-        </Button>
-      </div>
+      {feedback?.attempt === validationAttempt && (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) setFeedback(null);
+          }}
+        >
+          <PopoverAnchor virtualRef={errorAnchor} />
+          <PopoverContent
+            role="alert"
+            aria-label="Corrija a configuração da NFS-e"
+            align="start"
+            className="max-w-[calc(100vw-2rem)] border-destructive/40 p-3 text-sm"
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+          >
+            <p className="font-semibold text-destructive">Corrija a configuração da NFS-e</p>
+            <p className="mt-1">{feedback.message}</p>
+          </PopoverContent>
+        </Popover>
+      )}
     </div>
   );
 }

@@ -89,14 +89,22 @@ export function applyContractNfsePatch(
   return changedFilters ? { ...next, nfse_municipal_tax_code: "" } : next;
 }
 
-export function getMissingContractNfseFields(form: ContractNfseForm): string[] {
-  return [
-    !form.nfse_national_tax_code.trim() && "código de tributação nacional",
-    !form.nfse_service_description.trim() && "descrição do serviço",
-    !form.nfse_service_municipality_code.trim() &&
-      !form.nfse_service_country_code.trim() &&
-      "local da prestação",
-    !form.nfse_iss_taxation && "tributação do ISS",
-    !form.nfse_iss_withholding && "retenção do ISS",
-  ].filter((field) => field !== false);
+export function getMissingContractNfseFields(
+  form: ContractNfseForm,
+  location: "brazil" | "abroad",
+) {
+  const place =
+    location === "abroad"
+      ? (["nfse_service_country_code", "Informe o código ISO do país da prestação."] as const)
+      : (["nfse_service_municipality_code", "Selecione o município da prestação."] as const);
+  const required = [
+    place,
+    ["nfse_national_tax_code", "Selecione o Código de Tributação Nacional."],
+    ["nfse_nbs_code", "Selecione o item da NBS."],
+    ["nfse_service_description", "Informe a descrição do serviço/fornecimento."],
+    ["nfse_iss_taxation", "Selecione a tributação do ISSQN."],
+    ["nfse_iss_withholding", "Selecione a retenção do ISSQN."],
+  ] as const;
+
+  return required.filter(([field]) => !form[field].trim());
 }

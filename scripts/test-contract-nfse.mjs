@@ -18,10 +18,15 @@ const configuration = {
   nfse_iss_withholding: "1",
 };
 
-test("accepts a draft and preserves leading zeros in fiscal codes", () => {
+test("checks required contract fields and preserves leading zeros in fiscal codes", () => {
   assert.equal(contractNfseSchema.safeParse(emptyContractNfse).success, true);
-  assert.ok(getMissingContractNfseFields(emptyContractNfse).length > 0);
-  assert.deepEqual(getMissingContractNfseFields(configuration), []);
+  const missing = getMissingContractNfseFields(emptyContractNfse, "brazil").map(([field]) => field);
+  assert.deepEqual(missing, [
+    "nfse_service_municipality_code", "nfse_national_tax_code", "nfse_nbs_code",
+    "nfse_service_description", "nfse_iss_taxation", "nfse_iss_withholding",
+  ]);
+  assert.equal(getMissingContractNfseFields(emptyContractNfse, "abroad")[0][0], "nfse_service_country_code");
+  assert.deepEqual(getMissingContractNfseFields(configuration, "brazil"), []);
   assert.equal(toContractNfseValues("service_invoice", configuration).nfse_municipal_tax_code, "008");
   assert.equal(toContractNfseValues("service_invoice", configuration).nfse_service_country_code, null);
 });
@@ -54,5 +59,5 @@ test("validates supplied codes, ISS and mutually exclusive locations", () => {
     nfse_service_country_code: " us ",
   });
   assert.equal(abroad.nfse_service_country_code, "US");
-  assert.deepEqual(getMissingContractNfseFields(abroad), []);
+  assert.deepEqual(getMissingContractNfseFields(abroad, "abroad"), []);
 });
