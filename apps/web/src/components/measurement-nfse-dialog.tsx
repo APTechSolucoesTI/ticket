@@ -1,0 +1,221 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { backendClient } from "@/lib/backend-client";
+import type { Tables } from "@apticket/shared-types/database";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { supabase } from "@/integrations/supabase/client";
+import {
+  contractNfseSchema,
+  emptyContractNfse,
+  getMissingContractNfseFields,
+  SERVICE_INVOICE_BILLING_TYPE,
+} from "@/lib/contract-nfse";
+import { renderNfseDescription } from "@/lib/contract-nfse-details";
+
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+type Props = {
+  contractId: string;
+  measurement: Pick<
+    Tables<"medicoes_contrato">,
+    "id" | "competencia" | "data_vencimento" | "valor_total"
+  >;
+  onClose: () => void;
+};
+
+export function MeasurementNfseDialog({ contractId, measurement, onClose }: Props) {
+  const [issuerMunicipality, setIssuerMunicipality] = useState("");
+  const [approximateRate, setApproximateRate] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const emission = useMutation({
+    mutationFn: () =>
+      backendClient.post<{
+        dpsId: string;
+        submitted: boolean;
+        result?: { status: string; chave?: string };
+      }>(`/measurements/${measurement.id}/nfse/homologacao`, {
+        issuerMunicipality,
+        approximateRate: Number(approximateRate.replace(",", ".")).toFixed(2),
+        confirmSimpleNational: confirmed,
+        confirmNoPisCofinsWithholding: confirmed,
+      }),
+  });
+  const configuration = useQuery({
+    queryKey: ["contract-nfse-review", contractId],
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("contracts")
+        .select(
+          "billing_type, nfse_national_tax_code, nfse_municipal_tax_code, nfse_nbs_code, nfse_service_description, nfse_service_municipality_code, nfse_service_country_code, nfse_iss_incidence_municipality_code, nfse_iss_taxation, nfse_iss_withholding",
+        )
+        .eq("id", contractId)
+        .is("deleted_at", null)
+        .single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const row = configuration.data;
+  const form = {
+    ...emptyContractNfse,
+    ...Object.fromEntries(Object.entries(row ?? {}).filter(([, value]) => value !== null)),
+  };
+  const parsed = contractNfseSchema.safeParse(form);
+  const errors = parsed.success
+    ? getMissingContractNfseFields(
+        parsed.data,
+        parsed.data.nfse_service_country_code ? "abroad" : "brazil",
+      ).map(([, message]) => message)
+    : parsed.error.issues.map(({ message }) => message);
+
+  const [year, month] = measurement.competencia.split("-");
+  const competence = [month, year].join("/");
+  const amount = currency.format(Number(measurement.valor_total));
+  const description = renderNfseDescription(form.nfse_service_description, {
+    COMPETENCIA: competence,
+    VENCIMENTO: measurement.data_vencimento.split("-").reverse().join("/"),
+    VALOR_MEDICAO: amount,
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !emission.isPending && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Emitir NFS-e</DialogTitle>
+          <DialogDescription>Confira os dados da medição aprovada e do contrato.</DialogDescription>
+        </DialogHeader>
+        <dl className="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <dt className="text-muted-foreground">Competência</dt>
+            <dd className="font-medium">{competence}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Valor da medição</dt>
+            <dd className="font-medium tabular-nums">{amount}</dd>
+          </div>
+        </dl>
+        {configuration.isFetching ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            Consultando a configuração fiscal…
+          </p>
+        ) : configuration.isError ? (
+          <div className="space-y-2 text-sm">
+            <p role="alert">Não foi possível consultar a configuração fiscal do contrato.</p>
+            <Button type="button" variant="outline" onClick={() => void configuration.refetch()}>
+              Tentar novamente
+            </Button>
+          </div>
+        ) : row?.billing_type !== SERVICE_INVOICE_BILLING_TYPE ? (
+          <p role="alert" className="text-sm text-destructive">
+            O contrato precisa estar configurado para emitir nota fiscal de serviço.
+          </p>
+        ) : errors.length > 0 ? (
+          <div
+            role="alert"
+            className="space-y-1 rounded-md border border-destructive/40 p-3 text-sm"
+          >
+            <p className="font-medium">Revise a aba Configuração NFS-e do contrato.</p>
+            <ul className="list-disc space-y-1 pl-5">
+              {errors.map((error) => (
+                <li key={error}>{error}</li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <dl className="grid gap-3 rounded-md border p-3 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-muted-foreground">Código de Tributação Nacional</dt>
+              <dd className="font-medium">{form.nfse_national_tax_code}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Item da NBS</dt>
+              <dd className="font-medium">{form.nfse_nbs_code}</dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-muted-foreground">Descrição do serviço</dt>
+              <dd className="whitespace-pre-wrap break-words">{description}</dd>
+            </div>
+          </dl>
+        )}
+        {row?.billing_type === SERVICE_INVOICE_BILLING_TYPE &&
+          errors.length === 0 &&
+          !emission.data && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm">
+                IBGE do município do emitente
+                <Input
+                  inputMode="numeric"
+                  maxLength={7}
+                  value={issuerMunicipality}
+                  onChange={(e) => setIssuerMunicipality(e.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Alíquota aproximada do Simples Nacional (%)
+                <Input
+                  inputMode="decimal"
+                  value={approximateRate}
+                  onChange={(e) => setApproximateRate(e.target.value)}
+                />
+              </label>
+              <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                />
+                Confirmo o regime ME/EPP com apuração pelo Simples Nacional, sem regime especial ou
+                retenção de PIS/Cofins.
+              </label>
+            </div>
+          )}
+        {emission.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {emission.error.message}
+          </p>
+        )}
+        {emission.data && (
+          <div role="status" className="break-all text-sm">
+            {emission.data.result?.status === "autorizada"
+              ? `NFS-e autorizada em homologação. Chave ${emission.data.result.chave}.`
+              : `DPS ${emission.data.dpsId} reservada. Consulte o resultado antes de tentar emitir novamente.`}
+          </div>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose} disabled={emission.isPending}>
+            Fechar
+          </Button>
+          {!emission.data && (
+            <Button
+              type="button"
+              onClick={() => emission.mutate()}
+              disabled={
+                emission.isPending ||
+                configuration.isFetching ||
+                configuration.isError ||
+                row?.billing_type !== SERVICE_INVOICE_BILLING_TYPE ||
+                errors.length > 0 ||
+                !confirmed ||
+                !/^\d{7}$/.test(issuerMunicipality) ||
+                !/^\d{1,3}([.,]\d{1,2})?$/.test(approximateRate)
+              }
+            >
+              {emission.isPending ? "Enviando…" : "Emitir em homologação"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

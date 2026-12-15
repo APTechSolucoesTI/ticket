@@ -17,6 +17,8 @@ import type { Tables } from "@apticket/shared-types/database";
 import { supabase } from "@/integrations/supabase/client";
 import { cancelContractMeasurement } from "@/lib/measurement-actions.functions";
 import { getToken } from "@/lib/session";
+import { MeasurementNfseDialog } from "@/components/measurement-nfse-dialog";
+import { SERVICE_INVOICE_BILLING_TYPE } from "@/lib/contract-nfse";
 import { getUserFacingError } from "@/lib/user-facing-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -126,6 +128,7 @@ export function ContractMeasurements({
   const [cancelReason, setCancelReason] = useState("");
   const [password, setPassword] = useState("");
   const [approveTarget, setApproveTarget] = useState<Measurement | null>(null);
+  const [nfseTarget, setNfseTarget] = useState<Measurement | null>(null);
 
   const closeCancelDialog = () => {
     setCancelTarget(null);
@@ -402,6 +405,18 @@ export function ContractMeasurements({
                   <div className="flex flex-col gap-2 border-t pt-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex flex-col gap-2 sm:flex-row">
                       {canGenerate &&
+                        measurement.status === "aprovada" &&
+                        measurement.billing_type === SERVICE_INVOICE_BILLING_TYPE && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setNfseTarget(measurement)}
+                          >
+                            <FileText className="h-4 w-4" />
+                            Emitir NFS-e
+                          </Button>
+                        )}
+                      {canGenerate &&
                         (measurement.status === "gerada" || measurement.status === "aprovada") && (
                           <Button
                             type="button"
@@ -462,6 +477,14 @@ export function ContractMeasurements({
           </div>
         )}
       </section>
+
+      {nfseTarget && (
+        <MeasurementNfseDialog
+          contractId={contractId}
+          measurement={nfseTarget}
+          onClose={() => setNfseTarget(null)}
+        />
+      )}
 
       <Dialog
         open={Boolean(cancelTarget)}

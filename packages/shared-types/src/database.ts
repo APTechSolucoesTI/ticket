@@ -541,6 +541,7 @@ export type Database = {
       };
       contracts: {
         Row: {
+          operating_company_id: string | null;
           category_allocations: Json | null;
           cost_center_allocations: Json | null;
           auto_renew: boolean;
@@ -3015,6 +3016,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      reservar_emissao_nfse: {
+        Args: { p_tenant_id: string; p_usuario_id: string; p_medicao_id: string; p_ambiente: string; p_dps_id: string };
+        Returns: Json;
+      };
+      registrar_retorno_nfse: {
+        Args: { p_tenant_id: string; p_ambiente: string; p_dps_id: string; p_status: string; p_chave_acesso: string | null; p_xml_gzip_base64: string | null };
+        Returns: boolean;
+      };
       vault_apply: {
         Args: {
           _tenant_id: string;
