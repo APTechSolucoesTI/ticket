@@ -2,7 +2,10 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Get,
+  Header,
   HttpCode,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -10,6 +13,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { RequirePermission } from '../../auth/require-permission.decorator';
 import type { AuthenticatedRequest } from '../../auth/supabase-auth.guard';
@@ -21,6 +25,7 @@ import { readA1Certificate } from './read-a1-certificate';
 import { openDpsSigningCredentials, signDps } from './sign-dps';
 
 const settings = z.strictObject({
+  confirmProduction: z.boolean().default(false),
   issuerMunicipality: z.string().regex(/^\d{7}$/),
   approximateRate: z
     .string()
@@ -29,6 +34,13 @@ const settings = z.strictObject({
   confirmSimpleNational: z.literal(true),
   confirmNoPisCofinsWithholding: z.literal(true),
   omitMunicipalTaxCode: z.boolean().default(false),
+});
+const environments = z.enum(['producao', 'homologacao']);
+const emissionSchema = z.object({
+  status: z.enum(['reservada', 'autorizada', 'rejeitada', 'pendente_consulta']),
+  dpsId: z.string(),
+  chave: z.string().nullable(),
+  xmlGzipBase64: z.string().nullable(),
 });
 const certificateBundle = z.object({
   tenantId: z.string(),
@@ -50,20 +62,122 @@ export class MeasurementNfseController {
     private readonly secrets: SecretsService,
   ) {}
 
-  @Post(':id/nfse/homologacao')
+  @Get(':id/nfse/:environment')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermission('contratos', 'view')
+  async status(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('environment') environment: string,
+    @Req() { auth }: AuthenticatedRequest,
+  ) {
+    const emission = await this.readEmission(
+      auth.tenantId,
+      id,
+      environment,
+      false,
+    );
+    return emission
+      ? {
+          status: emission.status,
+          dpsId: emission.dpsId,
+          chave: emission.chave,
+        }
+      : null;
+  }
+
+  @Get(':id/nfse/:environment/xml')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermission('contratos', 'view')
+  async xml(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('environment') environment: string,
+    @Req() { auth }: AuthenticatedRequest,
+  ) {
+    const emission = await this.readEmission(
+      auth.tenantId,
+      id,
+      environment,
+      true,
+    );
+    if (
+      emission?.status !== 'autorizada' ||
+      !emission.chave ||
+      !emission.xmlGzipBase64
+    ) {
+      throw new NotFoundException('XML autorizado indisponível.');
+    }
+    const xml = gunzipSync(Buffer.from(emission.xmlGzipBase64, 'base64'), {
+      maxOutputLength: 4 * 1024 * 1024,
+    }).toString('utf8');
+    return { chave: emission.chave, xml };
+  }
+
+  private async readEmission(
+    tenantId: string,
+    measurementId: string,
+    mode: string,
+    includeXml: boolean,
+  ) {
+    const environment = environments.safeParse(mode);
+    if (!environment.success) throw new NotFoundException();
+    const { data, error } = await this.supabase.client.rpc(
+      'consultar_emissao_nfse',
+      {
+        p_tenant_id: tenantId,
+        p_medicao_id: measurementId,
+        p_ambiente: environment.data,
+        p_incluir_xml: includeXml,
+      },
+    );
+    const parsed = emissionSchema.nullable().safeParse(data);
+    if (error || !parsed.success)
+      throw new ServiceUnavailableException(
+        'Não foi possível consultar a emissão.',
+      );
+    return parsed.data;
+  }
+
+  @Post(':id/nfse/:environment')
   @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
   @RequirePermission('contratos', 'edit')
   async issue(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() { auth }: AuthenticatedRequest,
     @Body() body: unknown,
+    @Param('environment') mode: string,
   ) {
+    const parsedEnvironment = environments.safeParse(mode);
+    if (!parsedEnvironment.success) throw new NotFoundException();
+    const environment = parsedEnvironment.data;
     const configuration = settings.safeParse(body);
     if (!configuration.success)
       throw new BadRequestException(
-        'Confira as informações fiscais da homologação.',
+        'Confira as informações fiscais da emissão.',
       );
+    if (
+      environment === 'producao' &&
+      (!configuration.data.confirmProduction ||
+        configuration.data.omitMunicipalTaxCode)
+    ) {
+      throw new BadRequestException(
+        'Confirme a emissão fiscal em produção com a configuração municipal do contrato.',
+      );
+    }
     const { client } = this.supabase;
+    const existing = await this.readEmission(
+      auth.tenantId,
+      id,
+      environment,
+      false,
+    );
+    if (existing?.status === 'autorizada') {
+      return {
+        dpsId: existing.dpsId,
+        submitted: false,
+        result: { status: 'autorizada', chave: existing.chave },
+      };
+    }
     const { data: measurement, error: measurementError } = await client
       .from('medicoes_contrato')
       .select('*')
@@ -89,7 +203,7 @@ export class MeasurementNfseController {
       contract.nfse_service_country_code
     ) {
       throw new BadRequestException(
-        'A homologação exige serviço nacional tributável, sem retenção de ISSQN e com empresa operadora.',
+        'A emissão exige serviço nacional tributável, sem retenção de ISSQN e com empresa operadora.',
       );
     }
     const parameters = z
@@ -98,16 +212,30 @@ export class MeasurementNfseController {
         municipalBenefit: z.string().optional(),
         ibsCbsCst: z.string().optional(),
         ibsCbsClassification: z.string().optional(),
+        issRate: z.string().optional(),
+        pisCofinsWithholding: z.string().optional(),
+        pisCofinsCst: z.string().optional(),
       })
       .parse(contract.nfse_tax_parameters ?? {});
     if (
-      parameters.issSuspension === '2' ||
+      parameters.issSuspension ||
       parameters.municipalBenefit ||
       parameters.ibsCbsCst ||
       parameters.ibsCbsClassification
     ) {
       throw new BadRequestException(
         'A configuração fiscal requer grupos adicionais na DPS.',
+      );
+    }
+    if (
+      environment === 'producao' &&
+      ((parameters.pisCofinsWithholding &&
+        !['0', '2'].includes(parameters.pisCofinsWithholding)) ||
+        (parameters.pisCofinsCst && parameters.pisCofinsCst !== '00') ||
+        parameters.issRate)
+    ) {
+      throw new BadRequestException(
+        'Revise os dados fiscais do contrato. A emissão atual atende ME/EPP do Simples Nacional sem retenções federais e sem alíquota de ISSQN informada na DPS.',
       );
     }
 
@@ -162,12 +290,16 @@ export class MeasurementNfseController {
     let signedXml: string;
     let dpsId: string;
     let credentials: ReturnType<typeof openDpsSigningCredentials>;
+    const retryId = existing?.status === 'rejeitada' ? existing.dpsId : null;
     try {
       const dps = buildMeasurementDps({
+        environment: environment === 'producao' ? '1' : '2',
         issuedAt: fiscalTimestamp(Date.now() - 15_000),
         competence: measurement.competencia,
-        series: '100',
-        number: String(randomInt(1_000_000_000_000, 99_999_999_999_999)),
+        series: retryId ? String(Number(retryId.slice(-20, -15))) : '100',
+        number: retryId
+          ? retryId.slice(-15).replace(/^0+/, '')
+          : String(randomInt(1_000_000_000_000, 99_999_999_999_999)),
         issuerMunicipality: configuration.data.issuerMunicipality,
         serviceMunicipality: contract.nfse_service_municipality_code ?? '',
         issuerCnpj,
@@ -190,6 +322,8 @@ export class MeasurementNfseController {
         issWithholding: '1',
       });
       dpsId = dps.id;
+      if (retryId && retryId !== dpsId)
+        throw new Error('Divergência no identificador da DPS.');
       const bundle = certificateBundle.parse(
         JSON.parse(this.secrets.decrypt(stored.data.encrypted_bundle)),
       );
@@ -218,7 +352,7 @@ export class MeasurementNfseController {
         reserve: async (dpsId) => {
           const { data, error } = await client.rpc('reservar_emissao_nfse', {
             p_dps_id: dpsId,
-            p_ambiente: 'homologacao',
+            p_ambiente: environment,
             p_medicao_id: id,
             p_tenant_id: auth.tenantId,
             p_usuario_id: auth.userId,
@@ -241,7 +375,7 @@ export class MeasurementNfseController {
           const authorized = result.status === 'autorizada' ? result : null;
           const { data, error } = await client.rpc('registrar_retorno_nfse', {
             p_dps_id: dpsId,
-            p_ambiente: 'homologacao',
+            p_ambiente: environment,
             p_tenant_id: auth.tenantId,
             p_status: result.status,
             p_chave_acesso: authorized?.chave ?? null,
@@ -255,7 +389,25 @@ export class MeasurementNfseController {
       },
       { id: dpsId, signedXml },
       { cert: credentials.chain, key: credentials.key },
+      environment,
     );
-    return dispatched;
+    return {
+      dpsId: dispatched.dpsId,
+      submitted: dispatched.submitted,
+      result:
+        'result' in dispatched && dispatched.result
+          ? {
+              status: dispatched.result.status,
+              chave:
+                dispatched.result.status === 'autorizada'
+                  ? dispatched.result.chave
+                  : null,
+              message:
+                dispatched.result.status === 'rejeitada'
+                  ? dispatched.result.message
+                  : null,
+            }
+          : null,
+    };
   }
 }

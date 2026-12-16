@@ -26,6 +26,8 @@ overrides:
   nodemailer: 10.1.7
   qs: 6.16.1
   body-parser@2: 2.4.0
+  semver@6: 6.3.2
+  semver@7: 7.8.6
   # These advisories have no patched release in the affected major lines.
   'glob@>=9 <14.0.6': 14.0.6
   'minimatch@>=7 <11.0.10': 11.0.10

@@ -1,0 +1,46 @@
+drop function apticket.consultar_emissao_nfse(uuid, uuid, text, boolean);
+
+do $migration$
+declare
+  v_definition text := pg_get_functiondef('apticket.cancelar_medicao_contrato_confirmada(uuid,text,uuid,uuid)'::regprocedure);
+  v_marker text := '  select * into v_conta';
+  v_guard text := $guard$  if apticket_finance_private.medicao_tem_emissao_nfse(p_tenant_id, v_medicao.contrato_id, v_medicao.competencia) then
+    raise exception using errcode = '22023',
+      message = 'Existe uma emissão de NFS-e em produção para esta competência. Regularize a situação fiscal antes de cancelar a medição.';
+  end if;
+
+$guard$;
+begin
+  if strpos(v_definition, v_guard || v_marker) = 0 then
+    raise exception 'Definição inesperada do cancelamento de medição';
+  end if;
+  execute replace(v_definition, v_guard || v_marker, v_marker);
+end;
+$migration$;
+
+do $migration$
+declare
+  v_definition text := pg_get_functiondef('apticket.reservar_emissao_nfse(uuid,uuid,uuid,text,text)'::regprocedure);
+  v_marker text := '  return jsonb_build_object(';
+  v_retry text := $retry$  if not v_nova and v_emissao.status = 'rejeitada' and p_dps_id = v_emissao.dps_id then
+    update apticket_finance_private.nfse_emissoes
+      set status = 'reservada', medicao_id = p_medicao_id, usuario_id = p_usuario_id
+      where ambiente = p_ambiente and tenant_id = p_tenant_id
+        and dps_id = p_dps_id and status = 'rejeitada'
+      returning * into v_emissao;
+    v_nova := found;
+  end if;
+
+$retry$;
+begin
+  if strpos(v_definition, v_retry || v_marker) = 0 then
+    raise exception 'Definição inesperada da reserva de NFS-e';
+  end if;
+  execute replace(v_definition, v_retry || v_marker, v_marker);
+end;
+$migration$;
+revoke update (medicao_id, usuario_id) on apticket_finance_private.nfse_emissoes from service_role;
+
+drop function apticket_finance_private.medicao_tem_emissao_nfse(uuid, uuid, date);
+
+notify pgrst, 'reload schema';

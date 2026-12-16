@@ -404,8 +404,7 @@ export function ContractMeasurements({
 
                   <div className="flex flex-col gap-2 border-t pt-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      {canGenerate &&
-                        measurement.status === "aprovada" &&
+                      {(measurement.status === "aprovada" || measurement.status === "faturada") &&
                         measurement.billing_type === SERVICE_INVOICE_BILLING_TYPE && (
                           <Button
                             type="button"
@@ -413,7 +412,9 @@ export function ContractMeasurements({
                             onClick={() => setNfseTarget(measurement)}
                           >
                             <FileText className="h-4 w-4" />
-                            Emitir NFS-e
+                            {canGenerate && measurement.status === "aprovada"
+                              ? "Emitir NFS-e"
+                              : "Documentos da NFS-e"}
                           </Button>
                         )}
                       {canGenerate &&
@@ -482,6 +483,7 @@ export function ContractMeasurements({
         <MeasurementNfseDialog
           contractId={contractId}
           measurement={nfseTarget}
+          canEmit={canGenerate && nfseTarget.status === "aprovada"}
           onClose={() => setNfseTarget(null)}
         />
       )}
