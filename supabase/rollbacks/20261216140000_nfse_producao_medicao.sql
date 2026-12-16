@@ -4,12 +4,7 @@ do $migration$
 declare
   v_definition text := pg_get_functiondef('apticket.cancelar_medicao_contrato_confirmada(uuid,text,uuid,uuid)'::regprocedure);
   v_marker text := '  select * into v_conta';
-  v_guard text := $guard$  if exists (
-    select from apticket_finance_private.nfse_emissoes
-    where ambiente = 'producao' and tenant_id = p_tenant_id
-      and contrato_id = v_medicao.contrato_id and competencia = v_medicao.competencia
-      and status <> 'rejeitada'
-  ) then
+  v_guard text := $guard$  if apticket_finance_private.medicao_tem_emissao_nfse(p_tenant_id, v_medicao.contrato_id, v_medicao.competencia) then
     raise exception using errcode = '22023',
       message = 'Existe uma emissão de NFS-e em produção para esta competência. Regularize a situação fiscal antes de cancelar a medição.';
   end if;
@@ -45,5 +40,7 @@ begin
 end;
 $migration$;
 revoke update (medicao_id, usuario_id) on apticket_finance_private.nfse_emissoes from service_role;
+
+drop function apticket_finance_private.medicao_tem_emissao_nfse(uuid, uuid, date);
 
 notify pgrst, 'reload schema';

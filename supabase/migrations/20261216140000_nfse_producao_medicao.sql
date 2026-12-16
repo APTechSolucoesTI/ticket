@@ -32,17 +32,41 @@ revoke all on function apticket.consultar_emissao_nfse(uuid, uuid, text, boolean
 grant execute on function apticket.consultar_emissao_nfse(uuid, uuid, text, boolean)
   to service_role;
 
+create function apticket_finance_private.medicao_tem_emissao_nfse(p_tenant_id uuid, p_contrato_id uuid, p_competencia date)
+returns boolean
+language sql
+volatile
+security definer
+set search_path = pg_catalog
+as $$
+  select exists (
+    select from apticket_finance_private.nfse_emissoes
+    where ambiente = 'producao' and tenant_id = p_tenant_id
+      and contrato_id = p_contrato_id and competencia = p_competencia
+      and status <> 'rejeitada'
+  );
+$$;
+
+revoke all on function apticket_finance_private.medicao_tem_emissao_nfse(uuid, uuid, date)
+  from public, anon, authenticated, service_role;
+
+do $migration$
+declare
+  v_owner name := (
+    select pg_get_userbyid(proowner) from pg_proc
+    where oid = 'apticket.cancelar_medicao_contrato_confirmada(uuid,text,uuid,uuid)'::regprocedure
+  );
+begin
+  execute format('grant execute on function apticket_finance_private.medicao_tem_emissao_nfse(uuid, uuid, date) to %I', v_owner);
+end;
+$migration$;
+
 -- The existing cancellation and reservation functions both lock the measurement row.
 do $migration$
 declare
   v_definition text := pg_get_functiondef('apticket.cancelar_medicao_contrato_confirmada(uuid,text,uuid,uuid)'::regprocedure);
   v_marker text := '  select * into v_conta';
-  v_guard text := $guard$  if exists (
-    select from apticket_finance_private.nfse_emissoes
-    where ambiente = 'producao' and tenant_id = p_tenant_id
-      and contrato_id = v_medicao.contrato_id and competencia = v_medicao.competencia
-      and status <> 'rejeitada'
-  ) then
+  v_guard text := $guard$  if apticket_finance_private.medicao_tem_emissao_nfse(p_tenant_id, v_medicao.contrato_id, v_medicao.competencia) then
     raise exception using errcode = '22023',
       message = 'Existe uma emissão de NFS-e em produção para esta competência. Regularize a situação fiscal antes de cancelar a medição.';
   end if;
