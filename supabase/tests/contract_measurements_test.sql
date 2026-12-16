@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, apticket, pg_catalog;
-select plan(40);
+select plan(47);
 -- National calendar is reference data, not part of a schema-only snapshot.
 insert into apticket.feriados(tenant_id,data,nome,abrangencia)
 values(null,'2026-09-07','Independência do Brasil','nacional') on conflict do nothing;
@@ -421,11 +421,54 @@ select ok(
   'invalida o link público do boletim cancelado'
 );
 
+update apticket.contracts set billing_type = 'service_invoice'
+where id = '31000000-0000-0000-0000-000000000001';
+
 select is(
   (apticket.gerar_medicoes_contrato(
     '31000000-0000-0000-0000-000000000001', '2026-09-01', true
   ) ->> 'geradas')::integer,
   1, 'gera outra medição para a competência cancelada'
+);
+
+select lives_ok($$
+  select apticket.aprovar_medicao_contrato(id) from apticket.medicoes_contrato
+  where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'gerada'
+$$, 'aprova a medição regenerada');
+
+select is(
+  (select apticket.reservar_emissao_nfse(tenant_id, aprovada_por, id, 'producao', 'DPS' || repeat('1', 42)) ->> 'reservada_agora'
+    from apticket.medicoes_contrato where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'aprovada'),
+  'true', 'reserva uma emissão fiscal por competência'
+);
+
+select is(
+  (select apticket.reservar_emissao_nfse(tenant_id, aprovada_por, id, 'producao', 'DPS' || repeat('1', 41) || '2') ->> 'dps_id'
+    from apticket.medicoes_contrato where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'aprovada'),
+  'DPS' || repeat('1', 42), 'nova solicitação devolve a reserva original'
+);
+
+select is(
+  (select apticket.consultar_emissao_nfse(tenant_id, id, 'producao', false) ->> 'status'
+    from apticket.medicoes_contrato where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'aprovada'),
+  'reservada', 'consulta a emissão sem incluir documentos fiscais'
+);
+
+select throws_ok($$
+  select apticket.cancelar_medicao_contrato_confirmada(id, 'Correção da medição com emissão fiscal.', aprovada_por, tenant_id)
+  from apticket.medicoes_contrato
+  where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'aprovada'
+$$, '22023', null, 'impede cancelar medição com emissão em produção por regularizar');
+
+select ok(
+  apticket.registrar_retorno_nfse(
+    '11000000-0000-0000-0000-000000000001', 'producao', 'DPS' || repeat('1', 42), 'rejeitada', null, null),
+  'registra rejeição sem liberar a competência'
+);
+select is(
+  (select apticket.reservar_emissao_nfse(tenant_id, aprovada_por, id, 'producao', 'DPS' || repeat('1', 42)) ->> 'reservada_agora'
+    from apticket.medicoes_contrato where contrato_id = '31000000-0000-0000-0000-000000000001' and status = 'aprovada'),
+  'true', 'reenvia uma rejeição confirmada com o mesmo identificador'
 );
 
 select * from finish();

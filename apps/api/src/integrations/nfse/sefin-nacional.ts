@@ -1,31 +1,39 @@
 import { request } from 'node:https';
 import { gzipSync } from 'node:zlib';
 
-const endpoint = new URL(
-  'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/',
-);
+const endpoints = {
+  homologacao: 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional/',
+  producao: 'https://sefin.nfse.gov.br/v2/',
+} as const;
+export type NfseEnvironment = keyof typeof endpoints;
 const maxResponseBytes = 2 * 1024 * 1024;
 
 type Credentials = { cert: string; key: string };
 
-export function sendSignedDpsToHomologacao(
+export function sendSignedDps(
   signedXml: string,
   credentials: Credentials,
+  environment: NfseEnvironment = 'homologacao',
 ): Promise<{ status: number; body: unknown }> {
   const body = JSON.stringify({
     dpsXmlGZipB64: gzipSync(signedXml).toString('base64'),
   });
-  return sefinRequest('POST', 'nfse', credentials, body);
+  return sefinRequest(environment, 'POST', 'nfse', credentials, body);
 }
 
-export function getHomologacaoResource(path: string, credentials: Credentials) {
+export function getSefinResource(
+  path: string,
+  credentials: Credentials,
+  environment: NfseEnvironment = 'homologacao',
+) {
   if (!/^(?:dps\/[0-9A-Z]{42}|nfse\/[0-9A-Z]{50})$/.test(path)) {
     throw new Error('Identificador inválido para consulta à SEFIN.');
   }
-  return sefinRequest('GET', path, credentials);
+  return sefinRequest(environment, 'GET', path, credentials);
 }
 
 function sefinRequest(
+  environment: NfseEnvironment,
   method: 'GET' | 'POST',
   path: string,
   credentials: Credentials,
@@ -33,7 +41,7 @@ function sefinRequest(
 ): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
     const req = request(
-      new URL(path, endpoint),
+      new URL(path, endpoints[environment]),
       {
         ...credentials,
         method,

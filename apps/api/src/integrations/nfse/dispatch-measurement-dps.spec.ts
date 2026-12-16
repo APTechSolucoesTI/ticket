@@ -1,16 +1,13 @@
 import { gzipSync } from 'node:zlib';
 import { dispatchMeasurementDps } from './dispatch-measurement-dps';
-import {
-  getHomologacaoResource,
-  sendSignedDpsToHomologacao,
-} from './sefin-homologacao';
+import { getSefinResource, sendSignedDps } from './sefin-nacional';
 
-jest.mock('./sefin-homologacao');
+jest.mock('./sefin-nacional');
 
 describe('envio de DPS com reserva', () => {
   const dps = { id: 'dps-atual', signedXml: '<DPS />' };
   const credentials = { cert: 'cert fixture', key: 'key fixture' };
-  const send = jest.mocked(sendSignedDpsToHomologacao);
+  const send = jest.mocked(sendSignedDps);
 
   beforeEach(() => {
     jest.resetAllMocks();
@@ -52,7 +49,7 @@ describe('envio de DPS com reserva', () => {
       `<NFSe Id="${key}"><infDPS Id="${document.id}"><tpAmb>2</tpAmb></infDPS></NFSe>`,
     ).toString('base64');
     send.mockResolvedValueOnce({ status: 201, body: {} });
-    const get = jest.mocked(getHomologacaoResource);
+    const get = jest.mocked(getSefinResource);
     get
       .mockResolvedValueOnce({ status: 200, body: { ChaveAcesso: key } })
       .mockResolvedValueOnce({
@@ -71,11 +68,43 @@ describe('envio de DPS com reserva', () => {
       1,
       'dps/' + document.id.slice(3),
       credentials,
+      'homologacao',
     );
     expect(store.record).toHaveBeenCalledWith(document.id, {
       status: 'autorizada',
       chave: key,
       xmlGzipBase64: xml,
+    });
+  });
+
+  it('jamais registra em produção um XML autorizado em homologação', async () => {
+    const document = { id: 'DPS' + '1'.repeat(42), signedXml: '<DPS />' };
+    const key = '2'.repeat(50);
+    const body = {
+      tipoAmbiente: 2,
+      chaveAcesso: key,
+      nfseXmlGZipB64: gzipSync(
+        `<NFSe Id="${key}"><infDPS Id="${document.id}"><tpAmb>2</tpAmb></infDPS></NFSe>`,
+      ).toString('base64'),
+    };
+    send.mockResolvedValueOnce({ status: 201, body });
+    jest
+      .mocked(getSefinResource)
+      .mockResolvedValueOnce({ status: 404, body: {} });
+    const store = {
+      reserve: jest
+        .fn()
+        .mockResolvedValue({ dpsId: document.id, created: true }),
+      record: jest.fn().mockResolvedValue(undefined),
+    };
+    await dispatchMeasurementDps(store, document, credentials, 'producao');
+    expect(send).toHaveBeenCalledWith(
+      document.signedXml,
+      credentials,
+      'producao',
+    );
+    expect(store.record).toHaveBeenCalledWith(document.id, {
+      status: 'pendente_consulta',
     });
   });
 });

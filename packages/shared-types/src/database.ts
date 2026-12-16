@@ -3016,6 +3016,15 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      consultar_emissao_nfse: {
+        Args: {
+          p_tenant_id: string;
+          p_medicao_id: string;
+          p_ambiente: string;
+          p_incluir_xml?: boolean;
+        };
+        Returns: Json | null;
+      };
       reservar_emissao_nfse: {
         Args: { p_tenant_id: string; p_usuario_id: string; p_medicao_id: string; p_ambiente: string; p_dps_id: string };
         Returns: Json;

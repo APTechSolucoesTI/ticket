@@ -4,6 +4,7 @@ const municipality = z.string().regex(/^\d{7}$/);
 const cnpj = z.string().regex(/^[0-9A-Z]{12}\d{2}$/);
 const money = z.string().regex(/^\d{1,13}\.\d{2}$/);
 const inputSchema = z.object({
+  environment: z.enum(['1', '2']).default('2'),
   issuedAt: z.iso
     .datetime({ offset: true, precision: 0 })
     .refine((date) => /[+-]\d{2}:00$/.test(date)),
@@ -120,7 +121,8 @@ export function buildMeasurementDps(data: z.input<typeof inputSchema>) {
     '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">' +
     '<infDPS Id="' +
     id +
-    '"><tpAmb>2</tpAmb>' +
+    '">' +
+    element('tpAmb', input.environment) +
     element('dhEmi', input.issuedAt) +
     '<verAplic>APTicket</verAplic>' +
     element('serie', input.series) +
