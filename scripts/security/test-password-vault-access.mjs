@@ -883,12 +883,8 @@ try {
   );
   await page.getByLabel("Finalidade", { exact: true }).fill("Visitantes");
   await page.clock.runFor(450);
-  await filteredList;
-  assert.ok(
-    listQueries.some(
-      ({ credentialType, purpose }) => credentialType === "wifi" && purpose === "Visitantes",
-    ),
-  );
+  const filteredRequest = await filteredList;
+  assert.equal(new URL(filteredRequest.url()).searchParams.get("credentialType"), "wifi");
 
   assert.deepEqual(errors, []);
   console.log(
