@@ -14,6 +14,7 @@ import { useSavedTablePageSize } from "@/hooks/use-column-preferences";
 import { backendClient } from "@/lib/backend-client";
 import { vaultButtonClass, vaultInputClass } from "./vault-controls";
 import { buildVaultPath, vaultFieldLabels, type VaultResult } from "./vault-model";
+import type { VaultFieldEvent } from "./vault-credential-types";
 
 type VaultAuditEvent = {
   id: string;
@@ -27,6 +28,7 @@ type VaultAuditEvent = {
   action: string;
   attempted_action: string | null;
   changed_fields: string[];
+  protected_field_events?: VaultFieldEvent[];
   created_at: string;
 };
 
@@ -57,7 +59,21 @@ const fields: Record<string, string> = {
   tags: "Tags",
   expires_at: "Expiração",
   equipment_id: "Equipamento",
+  equipment_ids: "Equipamentos vinculados",
   company_id: "Cliente",
+  credential_type: "Tipo de credencial",
+  type_label: "Nome do tipo personalizado",
+  purpose: "Finalidade",
+  attributes: "Identificação do tipo",
+  custom_fields: "Campos protegidos",
+};
+
+const fieldActions: Record<VaultFieldEvent["action"], string> = {
+  added: "Cadastrado",
+  rotated: "Valor atualizado",
+  removed: "Removido",
+  reveal: "Revelado",
+  copy: "Cópia solicitada",
 };
 
 function AuditRefs({
@@ -204,7 +220,14 @@ export function VaultAudit({
       key: "changed_fields",
       label: "Campos alterados",
       cell: (event) =>
-        event.changed_fields.map((field) => fields[field] ?? field).join(", ") || "—",
+        [
+          ...event.changed_fields
+            .filter((field) => field !== "custom_fields" || !event.protected_field_events?.length)
+            .map((field) => fields[field] ?? field),
+          ...(event.protected_field_events ?? []).map(
+            ({ label, action }) => `${label} (${fieldActions[action]})`,
+          ),
+        ].join(", ") || "—",
     },
   ];
   // The audit endpoint always returns events in reverse chronological order.

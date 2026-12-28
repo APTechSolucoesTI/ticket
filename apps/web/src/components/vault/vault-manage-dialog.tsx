@@ -17,8 +17,16 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { backendClient } from "@/lib/backend-client";
 import { useVaultAction } from "./use-vault-action";
+import { VaultEquipmentLinks } from "./vault-equipment-links";
 import {
   VaultActionError,
   VaultOptionSelect,
@@ -28,6 +36,7 @@ import {
 import {
   buildVaultPath,
   vaultCurrentPasswordMax,
+  vaultEntryEquipments,
   vaultErrorMessage,
   type VaultEntry,
   type VaultOption,
@@ -46,7 +55,7 @@ const texts = {
   detach: {
     title: "Desvincular equipamento",
     description:
-      "A credencial continuará disponível no cofre do cliente sem vínculo com o equipamento.",
+      "A credencial continuará disponível no cofre do cliente e nos demais equipamentos vinculados.",
     confirm: "Desvincular equipamento",
     busy: "Desvinculando…",
     success: "Equipamento desvinculado.",
@@ -54,7 +63,7 @@ const texts = {
   transfer: {
     title: "Transferir credencial",
     description:
-      "A credencial ficará disponível no cofre do cliente de destino. Selecione um equipamento desse cliente se quiser manter um vínculo.",
+      "A credencial ficará no cofre do cliente de destino. Selecione os equipamentos desse cliente para os novos vínculos.",
     confirm: "Transferir credencial",
     busy: "Transferindo…",
     success: "Credencial transferida.",
@@ -65,6 +74,7 @@ export function VaultManageDialog({
   intent,
   entry,
   ticketId,
+  equipmentId,
   canUseEquipment,
   queryScope,
   onClose,
@@ -75,6 +85,7 @@ export function VaultManageDialog({
   intent: VaultManageIntent;
   entry: VaultEntry;
   ticketId?: string;
+  equipmentId?: string;
   canUseEquipment: boolean;
   queryScope: readonly string[];
   onClose: () => void;
@@ -85,7 +96,15 @@ export function VaultManageDialog({
   const id = useId();
   const action = useVaultAction(onClose);
   const [company, setCompany] = useState<VaultOption | null>(null);
-  const [equipment, setEquipment] = useState<VaultOption | null>(null);
+  const [destinationEquipments, setDestinationEquipments] = useState<VaultOption[]>([]);
+  const linked = vaultEntryEquipments(entry);
+  const [detachId, setDetachId] = useState(
+    () => linked.find(({ id }) => id === equipmentId)?.id ?? linked[0]?.id,
+  );
+  const nextPrimary =
+    intent === "detach" && detachId === entry.equipment_id
+      ? linked.find(({ id }) => id !== detachId)
+      : undefined;
   const [currentPassword, setCurrentPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const text = texts[intent];
@@ -108,10 +127,14 @@ export function VaultManageDialog({
                 ? {
                     ...data,
                     companyId: company?.id,
-                    equipmentId: equipment?.id ?? null,
+                    equipmentId: destinationEquipments[0]?.id ?? null,
+                    equipmentIds:
+                      destinationEquipments.length > 1
+                        ? destinationEquipments.map(({ id }) => id)
+                        : undefined,
                     currentPassword,
                   }
-                : data,
+                : { ...data, equipmentId: linked.length > 1 ? detachId : undefined },
             );
       setCurrentPassword("");
       await request;
@@ -189,22 +212,20 @@ export function VaultManageDialog({
               value={company}
               onChange={(next) => {
                 setCompany(next);
-                setEquipment(null);
+                setDestinationEquipments([]);
               }}
               excludeId={entry.company_id}
               required
               disabled={action.busy}
             />
             {canUseEquipment && (
-              <VaultOptionSelect
+              <VaultEquipmentLinks
                 key={company?.id}
-                kind="equipments"
-                label="Equipamento de destino"
-                emptyLabel={company ? "Sem equipamento" : "Selecione o cliente primeiro"}
                 queryScope={queryScope}
                 companyId={company?.id}
-                value={equipment}
-                onChange={setEquipment}
+                value={destinationEquipments}
+                onChange={setDestinationEquipments}
+                canClear
                 disabled={action.busy}
               />
             )}
@@ -247,6 +268,27 @@ export function VaultManageDialog({
           <p className="break-words rounded-md border bg-muted/25 p-3 text-sm font-medium">
             {entry.title}
           </p>
+          {intent === "detach" && linked.length > 1 && (
+            <div className="grid gap-2">
+              <Label htmlFor={`${id}-detach`}>Equipamento a desvincular</Label>
+              <Select value={detachId} onValueChange={setDetachId} disabled={action.busy}>
+                <SelectTrigger id={`${id}-detach`} className={vaultInputClass}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent aria-label="Selecionar equipamento a desvincular">
+                  {linked.map(({ id, name }) => (
+                    <SelectItem key={id} value={id}>
+                      {name}
+                      {id === entry.equipment_id ? " (principal)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {nextPrimary && (
+                <p className="text-sm">{nextPrimary.name} passará a ser o principal.</p>
+              )}
+            </div>
+          )}
           <VaultActionError>{error}</VaultActionError>
           <div className="flex flex-wrap justify-end gap-2">
             <AlertDialogCancel type="button" className={vaultButtonClass} disabled={action.busy}>

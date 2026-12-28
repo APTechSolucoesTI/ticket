@@ -11,11 +11,29 @@ A API continua servindo os demais módulos com a configuração do cofre ausente
 
 A confirmação ao abrir uma credencial autoriza aquela visualização por até cinco minutos. A autorização fica em memória no navegador e é vinculada no Redis à sessão autenticada, à credencial, à sua versão e ao ticket, quando informado. A API verifica as permissões antes de revelar ou copiar cada campo. A visualização começa com os campos ocultos e volta a ocultá-los após 30 segundos ou quando a janela perde o foco.
 
+A migração `20261228160000_vault_equipment_links.sql` preserva o equipamento existente como principal e cria os vínculos pesquisáveis. Aplique-a antes de publicar a API e o web. Os equipamentos de uma credencial devem pertencer ao mesmo cliente. A remoção do principal pelo comando de desvincular promove o próximo equipamento indicado na confirmação, se houver.
+
+Aplique `20261228170000_vault_credential_types.sql` depois da migração de vínculos e antes de atualizar a API e o web. Os registros existentes aparecem como **Geral**, com seus campos, endpoints, vínculos e permissões. Em caso de reversão da aplicação, preserve o schema e use uma versão que conheça os campos protegidos adicionais para continuar consultando essas credenciais. O rollback da migração bloqueia a remoção de tipos, metadados e histórico em uso.
+
+## Organização de credenciais
+
+| Situação | Como cadastrar |
+|---|---|
+| Modem ou roteador | Use **Administração de modem ou roteador** para a conta do painel. Cadastre **Conexão PPPoE** separadamente por operadora ou link. Vincule os equipamentos atendidos e indique o principal. |
+| Wi-Fi | Cadastre uma credencial por SSID, com finalidade **Corporativa**, **Visitantes** ou **IoT**. Vincule os pontos de acesso que compartilham a senha. |
+| VPN | Use **VPN por usuário** para cada conta individual. Cadastre as chaves compartilhadas por túnel ou perfil em **Chave compartilhada de VPN**. Use **Certificado de VPN** para certificado, chave privada e senha da chave, com vencimento individual. |
+| Rede | Separe **Administração de rede**, **Conta de serviço de rede** e **Monitoramento de rede** quando seus responsáveis ou ciclos de troca forem independentes. |
+| Outros usos | Use **Geral** para o cadastro livre ou **Tipo personalizado** para nomear um tipo próprio e adicionar seus campos. |
+
+Cada credencial aceita até 16 campos protegidos adicionais, com rótulo, formato de uma ou várias linhas e expiração própria. Campos de várias linhas aceitam certificado e chave em texto PEM ou Base64. Guarde senhas, tokens, logins e chaves nos campos protegidos. Título, finalidade, SSID, operadora, perfil e protocolo são metadados pesquisáveis.
+
+A coluna **Próxima expiração** considera a data mais próxima entre o registro e seus campos protegidos preenchidos. O filtro de vencimento usa o mesmo critério. A auditoria identifica os campos adicionais cadastrados, substituídos, removidos, revelados ou solicitados para cópia. A data de atualização do valor registra o cadastro inicial e cada substituição. A recifragem administrativa e a transferência de cliente preservam essa data.
+
 No Docker, também é possível montar um volume privado apenas na API, em `/run/apticket-vault`. O processo lê o arquivo opcional `/run/apticket-vault/config.env` na inicialização. Use as mesmas variáveis dentro desse arquivo, em um volume persistente protegido, com permissões de leitura restritas ao processo da API. Variáveis já injetadas no ambiente têm precedência. Preserve a cópia protegida do arquivo em armazenamento independente.
 
 ## Backup e recuperação
 
-- Faça backup do banco, incluindo `apticket.vault_entries` e `apticket.vault_audit`, de acordo com a retenção vigente. A criptografia da infraestrutura protege o backup completo, que inclui outros dados além dos envelopes do cofre.
+- Faça backup do banco, incluindo `apticket.vault_entries`, `apticket.vault_entry_equipments` e `apticket.vault_audit`, de acordo com a retenção vigente. A criptografia da infraestrutura protege o backup completo, que inclui outros dados além dos envelopes do cofre.
 - Preserve o mapa de identificadores e as chaves em armazenamento secreto independente do backup do banco, com controle de acesso e registro de uso. Restaure as mesmas chaves e seus identificadores para o ponto de recuperação escolhido.
 - Teste a restauração de dados e chaves em ambiente isolado autorizado. Execute a verificação abaixo e use uma credencial sintética para confirmar o fluxo de acesso. A perda de uma chave sem cópia impede recuperar os envelopes dependentes dela.
 - Em caso de regressão, reverta a versão da aplicação e preserve o schema, a auditoria e as chaves. O rollback destrutivo em `supabase/rollbacks` é apropriado apenas para instalação sem registros ou eventos e bloqueia a execução com qualquer um deles presente.

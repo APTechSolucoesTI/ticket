@@ -2816,6 +2816,27 @@ export type Database = {
           },
         ];
       };
+      vault_entry_equipments: {
+        Row: { entry_id: string; tenant_id: string; company_id: string; equipment_id: string };
+        Insert: { entry_id: string; tenant_id: string; company_id: string; equipment_id: string };
+        Update: { entry_id?: string; tenant_id?: string; company_id?: string; equipment_id?: string };
+        Relationships: [
+          {
+            foreignKeyName: "vault_entry_equipments_entry_fk";
+            columns: ["entry_id", "tenant_id", "company_id"];
+            isOneToOne: false;
+            referencedRelation: "vault_entries";
+            referencedColumns: ["id", "tenant_id", "company_id"];
+          },
+          {
+            foreignKeyName: "vault_entry_equipments_equipment_fk";
+            columns: ["equipment_id", "tenant_id", "company_id"];
+            isOneToOne: false;
+            referencedRelation: "equipments";
+            referencedColumns: ["id", "tenant_id", "company_id"];
+          },
+        ];
+      };
       vault_entries: {
         Row: {
           id: string;
@@ -2824,6 +2845,14 @@ export type Database = {
           equipment_id: string | null;
           title: string;
           category: string;
+          credential_type: string;
+          type_label: string | null;
+          purpose: string | null;
+          attributes: Json;
+          custom_fields: Json;
+          custom_ciphertexts: Json;
+          effective_expires_at: string | null;
+          inventory_search_text: string;
           subcategory: string | null;
           endpoints: Json;
           address: string | null;
@@ -2850,6 +2879,14 @@ export type Database = {
           equipment_id?: string | null;
           title: string;
           category: string;
+          credential_type?: string;
+          type_label?: string | null;
+          purpose?: string | null;
+          attributes?: Json;
+          custom_fields?: Json;
+          custom_ciphertexts?: Json;
+          effective_expires_at?: never;
+          inventory_search_text?: never;
           subcategory?: string | null;
           endpoints?: Json;
           address?: string | null;
@@ -2876,6 +2913,14 @@ export type Database = {
           equipment_id?: string | null;
           title?: string;
           category?: string;
+          credential_type?: string;
+          type_label?: string | null;
+          purpose?: string | null;
+          attributes?: Json;
+          custom_fields?: Json;
+          custom_ciphertexts?: Json;
+          effective_expires_at?: never;
+          inventory_search_text?: never;
           subcategory?: string | null;
           endpoints?: Json;
           address?: string | null;
@@ -2925,6 +2970,7 @@ export type Database = {
           action: string;
           attempted_action: string | null;
           changed_fields: string[];
+          protected_field_events: Json;
           created_at: string;
         };
         Insert: {
@@ -2939,6 +2985,7 @@ export type Database = {
           action?: string;
           attempted_action?: string | null;
           changed_fields?: string[];
+          protected_field_events?: Json;
           created_at?: string;
         };
         Update: {
@@ -2953,6 +3000,7 @@ export type Database = {
           action?: string;
           attempted_action?: string | null;
           changed_fields?: string[];
+          protected_field_events?: Json;
           created_at?: string;
         };
         Relationships: [];

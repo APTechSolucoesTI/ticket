@@ -53,6 +53,11 @@ import { ReadOnlyProvider } from "@/lib/permission-ui";
 import { usePermissions } from "@/lib/use-permissions";
 import { VaultAccessDialog } from "./vault-access-dialog";
 import { VaultAudit } from "./vault-audit";
+import {
+  vaultCredentialTypes,
+  vaultTypeLabel,
+  type VaultCredentialType,
+} from "./vault-credential-types";
 import { VaultOptionSelect, vaultButtonClass } from "./vault-controls";
 import { VaultEditDialog } from "./vault-edit-dialog";
 import { VaultManageDialog, type VaultManageIntent } from "./vault-manage-dialog";
@@ -61,6 +66,7 @@ import {
   expiryStatus,
   vaultCategories,
   vaultEntryEndpoints,
+  vaultEntryEquipments,
   vaultExpiryLabels,
   vaultSubcategorySuggestions,
   type VaultCategory,
@@ -87,6 +93,9 @@ type Filters = {
   company: VaultOption | null;
   equipment: VaultOption | null;
   category: VaultCategory | "";
+  credentialType: VaultCredentialType | "";
+  typeName: string;
+  purpose: string;
   subcategory: string;
   tag: string;
   expiry: string;
@@ -95,6 +104,9 @@ const emptyFilters: Filters = {
   company: null,
   equipment: null,
   category: "",
+  credentialType: "",
+  typeName: "",
+  purpose: "",
   subcategory: "",
   tag: "",
   expiry: "",
@@ -135,6 +147,19 @@ function entryColumns(scope: VaultScope, canUseEquipment: boolean): ListColumn<V
       cell: (entry) => <span className="text-xs font-semibold">{entry.title}</span>,
     },
     {
+      key: "credential_type",
+      label: "Tipo",
+      disableSort: true,
+      className: "min-w-28",
+      cell: (entry) => <span className="text-xs">{vaultTypeLabel(entry)}</span>,
+    },
+    {
+      key: "purpose",
+      label: "Finalidade",
+      disableSort: true,
+      cell: (entry) => <span className="text-xs">{entry.purpose || "—"}</span>,
+    },
+    {
       key: "category",
       label: "Categoria",
       className: "whitespace-nowrap",
@@ -145,7 +170,11 @@ function entryColumns(scope: VaultScope, canUseEquipment: boolean): ListColumn<V
       label: "Subcategoria",
       cell: (entry) => <span className="text-xs">{entry.subcategory || "—"}</span>,
     },
-    { key: "expires_at", label: "Expiração", cell: (entry) => <Expiry date={entry.expires_at} /> },
+    {
+      key: "expires_at",
+      label: "Próxima expiração",
+      cell: (entry) => <Expiry date={entry.effective_expires_at ?? entry.expires_at} />,
+    },
   ];
   if (!scope.companyId)
     columns.push({
@@ -158,10 +187,18 @@ function entryColumns(scope: VaultScope, canUseEquipment: boolean): ListColumn<V
   if (!scope.equipmentId && canUseEquipment)
     columns.push({
       key: "equipment_id",
-      label: "Equipamento",
+      label: "Equipamentos",
       disableSort: true,
       className: "min-w-28",
-      cell: (entry) => <span className="text-xs">{entry.equipment_name ?? "—"}</span>,
+      cell: (entry) => {
+        const [primary, ...additional] = vaultEntryEquipments(entry);
+        return (
+          <span className="text-xs" title={additional.map(({ name }) => name).join(", ")}>
+            {primary?.name ?? "—"}
+            {additional.length > 0 && <> +{additional.length}</>}
+          </span>
+        );
+      },
     });
   return [
     ...columns,
@@ -367,7 +404,7 @@ function FilterBar({
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative min-w-[min(14rem,100%)] max-w-80 flex-1">
         <Label className="sr-only" htmlFor={`${id}-search`}>
-          Buscar credenciais por título, subcategoria ou endpoint
+          Buscar credenciais por título, finalidade, identificação do tipo ou endereço
         </Label>
         <Search
           aria-hidden="true"
@@ -377,7 +414,7 @@ function FilterBar({
           id={`${id}-search`}
           ref={searchRef}
           className="h-11 pl-9 pr-12 text-sm sm:h-8 sm:pr-9"
-          placeholder="Buscar título, subcategoria ou endereço…"
+          placeholder="Buscar título, finalidade ou endereço…"
           value={search}
           maxLength={160}
           onChange={(event) => setSearch(event.target.value)}
@@ -432,6 +469,53 @@ function FilterBar({
               queryScope={queryScope}
             />
           )}
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-credential-type`}>Tipo de credencial</Label>
+            <Select
+              value={filters.credentialType || "all"}
+              onValueChange={(value) =>
+                setFilters({
+                  ...filters,
+                  typeName: "",
+                  credentialType: value === "all" ? "" : (value as VaultCredentialType),
+                })
+              }
+            >
+              <SelectTrigger id={`${id}-credential-type`} className="h-11 sm:h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent aria-label="Selecionar tipo de credencial">
+                <SelectItem value="all">Todos os tipos</SelectItem>
+                {Object.entries(vaultCredentialTypes).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {filters.credentialType === "custom" && (
+            <div className="grid gap-2">
+              <Label htmlFor={`${id}-type-name`}>Nome do tipo personalizado</Label>
+              <Input
+                id={`${id}-type-name`}
+                className="h-11 text-sm sm:h-9"
+                maxLength={80}
+                value={filters.typeName}
+                onChange={(event) => setFilters({ ...filters, typeName: event.target.value })}
+              />
+            </div>
+          )}
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-purpose`}>Finalidade</Label>
+            <Input
+              id={`${id}-purpose`}
+              className="h-11 text-sm sm:h-9"
+              maxLength={160}
+              value={filters.purpose}
+              onChange={(event) => setFilters({ ...filters, purpose: event.target.value })}
+            />
+          </div>
           <div className="grid gap-2">
             <Label htmlFor={`${id}-category`}>Categoria</Label>
             <Select
@@ -604,10 +688,14 @@ function VaultPanelContent({
   const debouncedSearch = useVaultSearch(search);
   const debouncedTag = useVaultSearch(filters.tag);
   const debouncedSubcategory = useVaultSearch(filters.subcategory);
+  const debouncedPurpose = useVaultSearch(filters.purpose);
+  const debouncedTypeName = useVaultSearch(filters.typeName);
   const searchPending =
     search.trim() !== debouncedSearch ||
     filters.tag.trim() !== debouncedTag ||
-    filters.subcategory.trim() !== debouncedSubcategory;
+    filters.subcategory.trim() !== debouncedSubcategory ||
+    filters.purpose.trim() !== debouncedPurpose ||
+    filters.typeName.trim() !== debouncedTypeName;
   const filtersActive = Boolean(search.trim() || Object.values(filters).some(Boolean));
   const parameters = {
     companyId: scope.companyId ?? filters.company?.id,
@@ -615,6 +703,9 @@ function VaultPanelContent({
     ticketId: scope.ticketId,
     search: debouncedSearch,
     category: filters.category,
+    credentialType: filters.credentialType,
+    typeName: debouncedTypeName,
+    purpose: debouncedPurpose,
     subcategory: debouncedSubcategory,
     tag: debouncedTag,
     expiry: filters.expiry,
@@ -814,6 +905,8 @@ function VaultPanelContent({
                   columns={entryColumns(effectiveScope, permissions.equipment)}
                   defaultColumns={[
                     "title",
+                    "credential_type",
+                    "purpose",
                     "category",
                     "subcategory",
                     "company_id",
@@ -892,6 +985,7 @@ function VaultPanelContent({
           entry={modal.entry}
           allowReveal={modal.kind === "access" && permissions.reveal}
           ticketId={scope.ticketId}
+          equipmentId={scope.equipmentId}
           onClose={closeModal}
           restoreFocus={(event) => {
             if (handingOffToEditor.current) {
@@ -926,6 +1020,7 @@ function VaultPanelContent({
             entry={modal.entry}
             intent={modal.kind}
             ticketId={scope.ticketId}
+            equipmentId={scope.equipmentId ?? filters.equipment?.id}
             canUseEquipment={permissions.equipment}
           />
         )}

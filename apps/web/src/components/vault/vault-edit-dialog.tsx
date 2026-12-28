@@ -38,6 +38,7 @@ import {
   vaultCurrentPasswordMax,
   vaultEndpointLimit,
   vaultEntryEndpoints,
+  vaultEntryEquipments,
   vaultErrorMessage,
   vaultFieldLabels,
   vaultFields,
@@ -49,6 +50,9 @@ import {
   type VaultScope,
 } from "./vault-model";
 import { VaultProtectedInput, VaultProtectedTextarea } from "./vault-protected-input";
+import { VaultEquipmentLinks } from "./vault-equipment-links";
+import { initialVaultTypeDraft, prepareVaultTypeChange } from "./vault-credential-types";
+import { VaultTypedProtectedFields, VaultTypeFields } from "./vault-typed-fields";
 
 const tagsFrom = (value: string) => [
   ...new Set(
@@ -117,6 +121,7 @@ type Metadata = {
   tags: string[];
   expiresAt: string | null;
   equipmentId: string | null;
+  equipmentIds?: string[];
 };
 
 function sameEndpoints(previous: VaultEndpoint[], next: VaultEndpoint[]) {
@@ -319,10 +324,15 @@ export function VaultEditDialog({
   // Keep the creation identity through retries after a lost response.
   const [requestId] = useState(() => (entry ? undefined : crypto.randomUUID()));
   const [company, setCompany] = useState<VaultOption | null>(null);
-  const [equipment, setEquipment] = useState<VaultOption | null>(
-    entry?.equipment_id
-      ? { id: entry.equipment_id, name: entry.equipment_name ?? "Equipamento vinculado" }
-      : null,
+  const [typeDraft, setTypeDraft] = useState(() => initialVaultTypeDraft(entry));
+  const savedFields = entry?.custom_fields ?? [];
+  const existingEquipments = entry ? vaultEntryEquipments(entry) : [];
+  const [equipments, setEquipments] = useState<VaultOption[]>(() =>
+    entry
+      ? existingEquipments
+      : scope.equipmentId
+        ? [{ id: scope.equipmentId, name: contextLabels.equipment ?? "Equipamento do contexto" }]
+        : [],
   );
   const companyId = entry?.company_id ?? scope.companyId ?? company?.id;
   const currentEndpoints = entry ? vaultEntryEndpoints(entry) : [];
@@ -364,6 +374,7 @@ export function VaultEditDialog({
   });
   const requiresPassword =
     !entry ||
+    prepareVaultTypeChange(typeDraft, entry).changedValues ||
     Object.keys(protectedUpdate({ login, secret, notes, removals }, entry).patch).length > 0;
   const { errors } = form.formState;
 
@@ -378,7 +389,22 @@ export function VaultEditDialog({
     if (action.isBusy()) return;
     setError(null);
     const { valid, patch } = protectedUpdate(draft, entry);
-    if (!valid) {
+    const typed = prepareVaultTypeChange(typeDraft, entry);
+    if (typeDraft.credentialType === "custom" && !typeDraft.typeLabel.trim()) {
+      setError("Informe um nome para o tipo personalizado.");
+      return;
+    }
+    if (
+      typed.customFields.some(
+        ({ label, value }) => !label || (value && new TextEncoder().encode(value).length > 28000),
+      )
+    ) {
+      setError(
+        "Confira o rótulo e o tamanho de cada campo protegido. O limite por campo é de 28.000 bytes.",
+      );
+      return;
+    }
+    if (!valid && !typed.hasValue) {
       setError("Mantenha pelo menos uma senha, um segredo ou uma nota na credencial.");
       return;
     }
@@ -394,6 +420,12 @@ export function VaultEditDialog({
       );
       return;
     }
+    const equipmentIds = equipments.map(({ id }) => id);
+    const equipmentId = equipmentIds[0] ?? null;
+    const equipmentChanged =
+      equipmentId !== entry?.equipment_id ||
+      equipmentIds.length !== existingEquipments.length ||
+      existingEquipments.some(({ id }) => !equipmentIds.includes(id));
     const data: Metadata = {
       title: draft.title,
       category: draft.category,
@@ -407,9 +439,8 @@ export function VaultEditDialog({
         })),
       tags: tagsFrom(draft.tags),
       expiresAt: draft.expiresAt || null,
-      equipmentId: entry
-        ? (equipment?.id ?? entry.equipment_id)
-        : (scope.equipmentId ?? equipment?.id ?? null),
+      equipmentId,
+      equipmentIds: equipmentIds.length > 1 ? equipmentIds : undefined,
     };
     const changed = entry
       ? {
@@ -423,12 +454,17 @@ export function VaultEditDialog({
             data.expiresAt === (entry.expires_at?.slice(0, 10) ?? null)
               ? undefined
               : data.expiresAt,
-          equipmentId: data.equipmentId === entry.equipment_id ? undefined : data.equipmentId,
+          equipmentId: equipmentChanged ? equipmentId : undefined,
+          equipmentIds:
+            equipmentChanged && (existingEquipments.length > 1 || equipmentIds.length > 1)
+              ? equipmentIds
+              : undefined,
         }
       : data;
     if (
       entry &&
       !Object.values(changed).some((value) => value !== undefined) &&
+      !Object.values(typed.patch).some((value) => value !== undefined) &&
       !Object.keys(patch).length
     ) {
       onClose();
@@ -439,10 +475,17 @@ export function VaultEditDialog({
     try {
       const payload = {
         ...changed,
+        ...typed.patch,
         ...patch,
         currentPassword: requiresPassword ? draft.currentPassword : undefined,
         ticketId: scope.ticketId,
       };
+      if (new TextEncoder().encode(JSON.stringify(payload)).length > 127 * 1024) {
+        setError(
+          "A credencial excede o tamanho permitido. Reduza os campos ou divida os valores entre credenciais.",
+        );
+        return;
+      }
       const request = entry
         ? backendClient.patch(`/vault/entries/${entry.id}`, { ...payload, version: entry.version })
         : backendClient.post("/vault/entries", { ...payload, companyId, requestId });
@@ -509,48 +552,43 @@ export function VaultEditDialog({
                 value={company}
                 onChange={(next) => {
                   setCompany(next);
-                  setEquipment(null);
+                  setEquipments([]);
                 }}
                 required
                 disabled={action.busy}
               />
             )}
-            {scope.equipmentId ? (
-              <div className="grid content-start gap-2">
-                <Label htmlFor={`${id}-equipment`}>Equipamento</Label>
-                <Input
-                  className={vaultInputClass}
-                  id={`${id}-equipment`}
-                  readOnly
-                  value={
-                    entry?.equipment_name ?? contextLabels.equipment ?? "Equipamento do contexto"
-                  }
-                />
-              </div>
-            ) : (
-              canUseEquipment && (
-                <VaultOptionSelect
-                  key={companyId}
-                  kind="equipments"
-                  label="Equipamento"
-                  emptyLabel={
-                    companyId
-                      ? entry?.equipment_id
-                        ? "Selecione um equipamento"
-                        : "Sem equipamento"
-                      : "Selecione o cliente primeiro"
-                  }
-                  queryScope={queryScope}
-                  companyId={companyId}
-                  ticketId={scope.ticketId}
-                  value={equipment}
-                  onChange={setEquipment}
-                  disabled={action.busy}
-                  required={!!entry?.equipment_id}
-                />
-              )
+            {canUseEquipment && (
+              <VaultEquipmentLinks
+                key={companyId}
+                queryScope={queryScope}
+                companyId={companyId}
+                ticketId={scope.ticketId}
+                value={equipments}
+                onChange={setEquipments}
+                lockedId={scope.equipmentId}
+                canClear={!entry?.equipment_id && !scope.equipmentId}
+                disabled={action.busy}
+              />
             )}
           </VaultFieldset>
+          <VaultTypeFields
+            draft={typeDraft}
+            saved={savedFields}
+            disabled={action.busy}
+            onChange={(next) => {
+              if (
+                !entry &&
+                next.credentialType !== typeDraft.credentialType &&
+                next.credentialType !== "generic" &&
+                next.credentialType !== "custom" &&
+                form.getValues("category") === "other"
+              ) {
+                form.setValue("category", "network", { shouldDirty: true });
+              }
+              setTypeDraft(next);
+            }}
+          />
           <VaultFieldset label="Identificação" className="sm:grid-cols-2 lg:grid-cols-6">
             <VaultEntryText
               label="Título"
@@ -706,73 +744,99 @@ export function VaultEditDialog({
               Adicionar endereço
             </Button>
           </VaultFieldset>
-          <VaultFieldset label="Campos protegidos" className="sm:grid-cols-2">
-            {vaultFields.map((field) => {
-              const label = vaultFieldLabels[field];
-              return (
-                <div
-                  key={field}
-                  className={cn("grid content-start gap-2", field === "notes" && "sm:col-span-2")}
-                >
-                  {field === "notes" ? (
-                    <div className="grid gap-2">
-                      <Label htmlFor={`${id}-notes`}>{label}</Label>
-                      <Controller
-                        control={form.control}
-                        name="notes"
-                        render={({ field: notesField }) => (
-                          <VaultProtectedTextarea
-                            {...notesField}
-                            onBlur={() => notesField.onBlur()}
-                            id={`${id}-notes`}
-                            label={label}
-                            autoComplete="off"
-                            spellCheck={false}
-                            maxLength={12000}
-                            disabled={removals.notes}
-                            aria-invalid={!!errors.notes}
-                            aria-describedby={errors.notes ? `${id}-notes-error` : undefined}
+          <VaultTypedProtectedFields
+            draft={typeDraft}
+            onChange={setTypeDraft}
+            saved={savedFields}
+            disabled={action.busy}
+            renderGenerator={(onGenerate) => (
+              <PasswordGenerator disabled={action.busy} onGenerate={onGenerate} />
+            )}
+          />
+          {(typeDraft.credentialType === "generic" ||
+            vaultFields.some(
+              (field) => entry?.[`has_${field}`] || { login, secret, notes }[field],
+            )) && (
+            <VaultFieldset label="Campos protegidos" className="sm:grid-cols-2">
+              {vaultFields
+                .filter(
+                  (field) =>
+                    typeDraft.credentialType === "generic" ||
+                    entry?.[`has_${field}`] ||
+                    { login, secret, notes }[field],
+                )
+                .map((field) => {
+                  const label = vaultFieldLabels[field];
+                  return (
+                    <div
+                      key={field}
+                      className={cn(
+                        "grid content-start gap-2",
+                        field === "notes" && "sm:col-span-2",
+                      )}
+                    >
+                      {field === "notes" ? (
+                        <div className="grid gap-2">
+                          <Label htmlFor={`${id}-notes`}>{label}</Label>
+                          <Controller
+                            control={form.control}
+                            name="notes"
+                            render={({ field: notesField }) => (
+                              <VaultProtectedTextarea
+                                {...notesField}
+                                onBlur={() => notesField.onBlur()}
+                                id={`${id}-notes`}
+                                label={label}
+                                autoComplete="off"
+                                spellCheck={false}
+                                maxLength={12000}
+                                disabled={removals.notes}
+                                aria-invalid={!!errors.notes}
+                                aria-describedby={errors.notes ? `${id}-notes-error` : undefined}
+                              />
+                            )}
                           />
-                        )}
-                      />
-                      {errors.notes && (
-                        <p id={`${id}-notes-error`} className="text-xs text-destructive">
-                          {errors.notes.message}
-                        </p>
+                          {errors.notes && (
+                            <p id={`${id}-notes-error`} className="text-xs text-destructive">
+                              {errors.notes.message}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <VaultEntryText
+                          label={label}
+                          protectedField
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          maxLength={2048}
+                          error={errors[field]?.message}
+                          disabled={removals[field]}
+                          {...form.register(field)}
+                        />
+                      )}
+                      {entry?.[`has_${field}`] && (
+                        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-8">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
+                            {...form.register(`removals.${field}`)}
+                          />
+                          Remover {label.toLocaleLowerCase("pt-BR")} atual
+                        </label>
+                      )}
+                      {field === "secret" && (
+                        <PasswordGenerator
+                          disabled={action.busy || !!removals.secret}
+                          onGenerate={(value) =>
+                            form.setValue("secret", value, { shouldDirty: true })
+                          }
+                        />
                       )}
                     </div>
-                  ) : (
-                    <VaultEntryText
-                      label={label}
-                      protectedField
-                      autoComplete="new-password"
-                      spellCheck={false}
-                      maxLength={2048}
-                      error={errors[field]?.message}
-                      disabled={removals[field]}
-                      {...form.register(field)}
-                    />
-                  )}
-                  {entry?.[`has_${field}`] && (
-                    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-8">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
-                        {...form.register(`removals.${field}`)}
-                      />
-                      Remover {label.toLocaleLowerCase("pt-BR")} atual
-                    </label>
-                  )}
-                  {field === "secret" && (
-                    <PasswordGenerator
-                      disabled={action.busy || !!removals.secret}
-                      onGenerate={(value) => form.setValue("secret", value, { shouldDirty: true })}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </VaultFieldset>
+                  );
+                })}
+            </VaultFieldset>
+          )}
           {requiresPassword && (
             <VaultEntryText
               label="Senha atual da sua conta"

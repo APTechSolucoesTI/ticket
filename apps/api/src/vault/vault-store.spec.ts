@@ -53,6 +53,54 @@ describe('vault persistence queries', () => {
     expect(query.get('select')).not.toMatch(/ciphertext|\*/);
   });
 
+  it('filters by any equipment link and keeps the complete list with the primary first', async () => {
+    const secondary = '8c2f6026-465e-427a-985b-e5bbae147108';
+    const primary = '8c2f6026-465e-427a-985b-e5bbae147109';
+    const company = { id: 'company', name: 'Company' };
+    const { store, requests } = fixture((url) => {
+      if (url.pathname.endsWith('/equipments'))
+        return Response.json({ company_id: company.id });
+      if (url.pathname.endsWith('/companies')) {
+        return Response.json(
+          url.searchParams.get('id')?.startsWith('in.') ? [company] : company,
+        );
+      }
+      return Response.json(
+        [
+          {
+            id: 'entry',
+            company_id: company.id,
+            equipment_id: primary,
+            equipment_links: [
+              { equipment_id: secondary, equipment: { name: 'Switch' } },
+              { equipment_id: primary, equipment: { name: 'Modem' } },
+            ],
+          },
+        ],
+        { headers: { 'Content-Range': '0-0/1' } },
+      );
+    });
+    const result = await store.list(
+      { ...auth, permissions: [{ module: 'equipamentos', action: 'view' }] },
+      entryListInput.parse({ equipmentId: secondary }),
+    );
+    const query = requests.find((url) =>
+      url.pathname.endsWith('/vault_entries'),
+    )?.searchParams;
+    expect(query?.get('equipment_match.equipment_id')).toBe(`eq.${secondary}`);
+    expect(query?.get('equipment_id')).toBeNull();
+    expect(query?.get('select')).toContain(
+      'equipment_match:vault_entry_equipments!inner()',
+    );
+    expect(result.items[0]).toMatchObject({
+      equipment_name: 'Modem',
+      equipments: [
+        { id: primary, name: 'Modem' },
+        { id: secondary, name: 'Switch' },
+      ],
+    });
+  });
+
   it('passes each tag as one PostgreSQL array element including quotes and backslashes', async () => {
     const { store, requests } = fixture();
     await store.list(auth, entryListInput.parse({ tag: 'Client "A", B\\C' }));
@@ -69,15 +117,24 @@ describe('vault persistence queries', () => {
         search: 'smtp_%',
         category: 'email',
         subcategory: 'Envio',
+        credentialType: 'custom',
+        purpose: 'Atendimento',
+        expiry: 'none',
+        sort: 'expires_at',
       }),
     );
     const query = requests[0].searchParams;
     expect(query.get('tenant_id')).toBe('eq.tenant');
     expect(query.get('category')).toBe('eq.email');
-    expect(query.get('search_text')).toBe('ilike.%smtp\\_\\%%');
+    expect(query.get('inventory_search_text')).toBe('ilike.%smtp\\_\\%%');
     expect(query.get('subcategory')).toBe('ilike.%Envio%');
+    expect(query.get('credential_type')).toBe('eq.custom');
+    expect(query.get('purpose')).toBe('ilike.%Atendimento%');
+    expect(query.get('effective_expires_at')).toBe('is.null');
+    expect(query.get('order')).toMatch(/^effective_expires_at\./);
     expect(query.get('select')).toContain('endpoints');
     expect(query.get('select')).not.toContain('search_text');
+    expect(query.get('select')).not.toContain('custom_ciphertexts');
   });
 
   it('returns the last valid page when a deletion invalidates the current one', async () => {
@@ -107,7 +164,7 @@ describe('vault persistence queries', () => {
           action: 'edit',
           equipment_id: 'equipment',
           ticket_id: 'ticket',
-          changed_fields: ['equipment_id', 'title'],
+          changed_fields: ['equipment_id', 'equipment_ids', 'title'],
         },
       ]),
     );

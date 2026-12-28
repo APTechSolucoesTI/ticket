@@ -9,6 +9,57 @@ import {
 const companyId = '8c2f6026-465e-427a-985b-e5bbae147107';
 
 describe('vault inputs', () => {
+  it('accepts a typed credential with a separately protected field', () => {
+    const id = '8c2f6026-465e-427a-985b-e5bbae147108';
+    const field = {
+      id,
+      label: 'Chave Wi-Fi',
+      kind: 'password',
+      value: ' senha ',
+      expiresAt: '2027-01-01',
+    };
+    const input = {
+      companyId,
+      title: 'Rede de visitantes',
+      category: 'network',
+      credentialType: 'wifi',
+      purpose: 'Visitantes',
+      attributes: { ssid: 'AP-Guest' },
+      currentPassword: 'conta',
+      customFields: [field],
+    };
+    expect(createInput.parse(input)).toMatchObject({
+      credentialType: 'wifi',
+      customFields: [field],
+    });
+    expect(
+      createInput.safeParse({ ...input, customFields: [field, field] }).success,
+    ).toBe(false);
+    expect(
+      createInput.safeParse({
+        ...input,
+        customFields: [{ ...field, value: '' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      createInput.safeParse({ ...input, attributes: { plaintext: 'senha' } })
+        .success,
+    ).toBe(false);
+    expect(
+      readInput.safeParse({
+        version: 1,
+        field: `custom:${id}`,
+        viewToken: 'A'.repeat(43),
+      }).success,
+    ).toBe(true);
+    expect(
+      readInput.safeParse({
+        version: 1,
+        field: 'custom:unknown',
+        viewToken: 'A'.repeat(43),
+      }).success,
+    ).toBe(false);
+  });
   it('requires a customer and a usable secret or note for creation', () => {
     const base = {
       title: 'Domínio',
@@ -34,6 +85,33 @@ describe('vault inputs', () => {
       ' novo ',
     );
     expect(editInput.safeParse({ version: 1, companyId }).success).toBe(false);
+  });
+
+  it('requires a primary in the complete set of unique equipment links', () => {
+    const primary = '8c2f6026-465e-427a-985b-e5bbae147108';
+    const additional = '8c2f6026-465e-427a-985b-e5bbae147109';
+    expect(
+      editInput.parse({
+        version: 1,
+        equipmentId: primary,
+        equipmentIds: [primary, additional],
+      }),
+    ).toMatchObject({
+      equipmentId: primary,
+      equipmentIds: [primary, additional],
+    });
+    for (const invalid of [
+      { equipmentIds: [additional] },
+      { equipmentId: primary, equipmentIds: [additional] },
+      { equipmentId: primary, equipmentIds: [primary, primary.toUpperCase()] },
+    ]) {
+      expect(editInput.safeParse({ version: 1, ...invalid }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      editInput.parse({ version: 1, equipmentId: primary }).equipmentId,
+    ).toBe(primary);
   });
 
   it('rejects unlisted sorting and first-party contexts with malformed IDs', () => {

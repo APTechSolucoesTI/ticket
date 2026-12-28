@@ -8,10 +8,15 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/supabase-auth.guard';
-import { VaultCryptography, type VaultField } from './vault-cryptography';
+import {
+  VaultCryptography,
+  type VaultField,
+  type VaultFieldRef,
+} from './vault-cryptography';
 import type {
   AuditInput,
   CreateInput,
+  CustomFieldInput,
   EditInput,
   EntryListInput,
   OpenInput,
@@ -52,6 +57,7 @@ export const protectedFields: readonly VaultField[] = [
 ];
 const metadataFields = {
   equipmentId: 'equipment_id',
+  equipmentIds: 'equipment_ids',
   title: 'title',
   category: 'category',
   subcategory: 'subcategory',
@@ -60,7 +66,34 @@ const metadataFields = {
   port: 'port',
   tags: 'tags',
   expiresAt: 'expires_at',
+  credentialType: 'credential_type',
+  typeLabel: 'type_label',
+  purpose: 'purpose',
+  attributes: 'attributes',
 } as const;
+
+function customMetadata(fields: CustomFieldInput[]) {
+  return fields.map(({ id, label, kind, expiresAt }) => ({
+    id,
+    label,
+    kind,
+    expires_at: expiresAt,
+  }));
+}
+
+function savedCustomFields(entry: VaultEntry) {
+  return Array.isArray(entry.custom_fields)
+    ? (entry.custom_fields as { id: string; has_value: boolean }[])
+    : [];
+}
+
+function customEnvelopes(
+  value: Awaited<
+    ReturnType<VaultStore['getCiphertexts']>
+  >['custom_ciphertexts'],
+) {
+  return (value ?? {}) as Record<string, string>;
+}
 
 function metadata(input: EditInput | CreateInput): VaultPayload {
   const result: VaultPayload = {};
@@ -119,13 +152,18 @@ export class VaultService {
     const entry = await this.store.getEntry(auth, id);
     if (
       (scope.companyId && entry.company_id !== scope.companyId) ||
-      (scope.equipmentId && entry.equipment_id !== scope.equipmentId)
+      (scope.equipmentId &&
+        entry.equipment_id !== scope.equipmentId &&
+        !entry.equipment_links?.some(
+          (link) => link.equipment_id === scope.equipmentId,
+        ))
     )
       throw denied();
     // Resolve ticket after establishing the entry's authorized metadata scope.
     refs.entry_id = entry.id;
     refs.company_id = entry.company_id;
-    if (entry.equipment_id) refs.equipment_id = entry.equipment_id;
+    const equipmentId = scope.equipmentId ?? entry.equipment_id;
+    if (equipmentId) refs.equipment_id = equipmentId;
     if (scope.ticketId) {
       await this.store.resolveScope(auth, {
         companyId: entry.company_id,
@@ -163,6 +201,32 @@ export class VaultService {
       }
     }
     return result;
+  }
+
+  private customChanges(
+    auth: AuthContext,
+    companyId: string,
+    entryId: string,
+    fields: CustomFieldInput[],
+    previous: Record<string, string>,
+  ) {
+    const ciphertexts: Record<string, string> = {};
+    for (const { id, value } of fields) {
+      if (value) {
+        ciphertexts[id] = this.cryptography.encrypt(value, {
+          tenantId: auth.tenantId,
+          companyId,
+          entryId,
+          field: `custom:${id}`,
+        });
+      } else if (value === undefined && previous[id]) {
+        ciphertexts[id] = previous[id];
+      }
+    }
+    return {
+      custom_fields: customMetadata(fields),
+      custom_ciphertexts: ciphertexts,
+    };
   }
 
   list(auth: AuthContext, input: EntryListInput) {
@@ -239,6 +303,8 @@ export class VaultService {
         {
           ...metadata(input),
           ...this.encryptedChanges(auth, companyId, id, input),
+          ...(input.customFields &&
+            this.customChanges(auth, companyId, id, input.customFields, {})),
           company_id: companyId,
         },
         ticketId,
@@ -262,15 +328,36 @@ export class VaultService {
           equipmentId: input.equipmentId,
         });
       }
-      if (protectedFields.some((field) => input[field] !== undefined)) {
+      const previousFields = savedCustomFields(entry);
+      const draftFields = input.customFields;
+      const customValuesChanged =
+        draftFields &&
+        (draftFields.some(({ value }) => value !== undefined) ||
+          previousFields.some(
+            ({ id: fieldId, has_value }) =>
+              has_value && !draftFields.some((field) => field.id === fieldId),
+          ));
+      if (
+        customValuesChanged ||
+        protectedFields.some((field) => input[field] !== undefined)
+      ) {
         await this.reauth.confirm(auth, input.currentPassword);
         const hasSecret =
           input.secret === undefined ? entry.has_secret : input.secret !== null;
         const hasNotes =
           input.notes === undefined ? entry.has_notes : input.notes !== null;
-        if (!hasSecret && !hasNotes) {
+        const hasCustom = draftFields
+          ? draftFields.some(({ id: fieldId, value }) =>
+              value === undefined
+                ? previousFields.some(
+                    ({ id, has_value }) => id === fieldId && has_value,
+                  )
+                : Boolean(value),
+            )
+          : previousFields.some(({ has_value }) => has_value);
+        if (!hasSecret && !hasNotes && !hasCustom) {
           throw new BadRequestException(
-            'Mantenha ao menos uma senha ou nota protegida.',
+            'Mantenha ao menos uma senha, nota ou campo protegido.',
           );
         }
       }
@@ -278,6 +365,28 @@ export class VaultService {
         ...metadata(input),
         ...this.encryptedChanges(auth, entry.company_id, id, input),
       };
+      if (draftFields) {
+        if (customValuesChanged) {
+          const previous = previousFields.some(({ has_value }) => has_value)
+            ? customEnvelopes(
+                (await this.store.getCiphertexts(auth, entry))
+                  .custom_ciphertexts,
+              )
+            : {};
+          Object.assign(
+            patch,
+            this.customChanges(
+              auth,
+              entry.company_id,
+              id,
+              draftFields,
+              previous,
+            ),
+          );
+        } else {
+          patch.custom_fields = customMetadata(draftFields);
+        }
+      }
       if (Object.keys(patch).length) {
         await this.store.apply(
           auth,
@@ -294,7 +403,7 @@ export class VaultService {
   write(
     auth: AuthContext,
     id: string,
-    input: WriteInput,
+    input: WriteInput & { equipmentId?: string },
     action: 'delete' | 'detach',
   ) {
     return this.authorized(auth, action, async (refs) => {
@@ -304,7 +413,9 @@ export class VaultService {
         action,
         id,
         input.version,
-        {},
+        action === 'detach' && input.equipmentId
+          ? { equipment_id: input.equipmentId }
+          : {},
         input.ticketId,
       );
     });
@@ -334,6 +445,8 @@ export class VaultService {
         company_id: input.companyId,
         equipment_id: input.equipmentId ?? null,
       };
+      if (input.equipmentIds !== undefined)
+        destination.equipment_ids = input.equipmentIds;
       for (const field of protectedFields) {
         const column = `${field}_ciphertext` as const;
         const value = ciphertexts[column];
@@ -349,6 +462,27 @@ export class VaultService {
                   field,
                 },
               );
+      }
+      if (ciphertexts.custom_ciphertexts) {
+        destination.custom_ciphertexts = Object.fromEntries(
+          Object.entries(customEnvelopes(ciphertexts.custom_ciphertexts)).map(
+            ([fieldId, envelope]) => {
+              const field = `custom:${fieldId}` as const;
+              return [
+                fieldId,
+                this.cryptography.encrypt(
+                  this.decrypt(auth, entry, field, envelope),
+                  {
+                    tenantId: auth.tenantId,
+                    companyId: input.companyId,
+                    entryId: id,
+                    field,
+                  },
+                ),
+              ];
+            },
+          ),
+        );
       }
       await this.store.apply(
         auth,
@@ -378,7 +512,14 @@ export class VaultService {
       );
       await this.viewSessions.assertActive(auth, authorization, id, input);
       const ciphertexts = await this.store.getCiphertexts(auth, entry);
-      const envelope = ciphertexts[`${input.field}_ciphertext`];
+      const envelope =
+        input.field === 'login' ||
+        input.field === 'secret' ||
+        input.field === 'notes'
+          ? ciphertexts[`${input.field}_ciphertext`]
+          : customEnvelopes(ciphertexts.custom_ciphertexts)[
+              input.field.slice(7)
+            ];
       if (!envelope)
         throw new NotFoundException('Campo protegido não encontrado.');
       const value = this.decrypt(auth, entry, input.field, envelope);
@@ -398,7 +539,7 @@ export class VaultService {
   private decrypt(
     auth: AuthContext,
     entry: VaultEntry,
-    field: VaultField,
+    field: VaultFieldRef,
     value: string,
   ) {
     return this.cryptography.decrypt(value, {
