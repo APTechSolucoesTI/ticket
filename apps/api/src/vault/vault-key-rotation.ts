@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import type { Json } from '@apticket/shared-types/database';
 import type { Env } from '../config/env.validation';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
@@ -8,7 +9,9 @@ import {
 
 const fields = ['login', 'secret', 'notes'] as const;
 type CipherColumn = `${(typeof fields)[number]}_ciphertext`;
-type Ciphertexts = Record<CipherColumn, string | null>;
+type Ciphertexts = Record<CipherColumn, string | null> & {
+  custom_ciphertexts?: Json;
+};
 
 export function prepareVaultRotation(
   cryptography: VaultCryptography,
@@ -18,17 +21,33 @@ export function prepareVaultRotation(
 ) {
   const activeKey = cryptography.activeKeyId;
   const counts = new Map<string, number>();
-  const patch: Partial<Record<CipherColumn, string>> = {};
-  for (const field of fields) {
-    const column = `${field}_ciphertext` as const;
-    const envelope = fieldsToCheck[column];
-    if (!envelope) continue;
+  const patch: Partial<Record<CipherColumn, string>> & {
+    custom_ciphertexts?: Record<string, string>;
+  } = {};
+  function rotated(envelope: string, field: VaultCipherContext['field']) {
     // Authentication also verifies the envelope format and the key ID.
     const value = cryptography.decrypt(envelope, { ...context, field });
     const [, keyId] = envelope.split('.', 3);
     counts.set(keyId, (counts.get(keyId) ?? 0) + 1);
-    if (apply && keyId !== activeKey) {
-      patch[column] = cryptography.encrypt(value, { ...context, field });
+    return apply && keyId !== activeKey
+      ? cryptography.encrypt(value, { ...context, field })
+      : undefined;
+  }
+  for (const field of fields) {
+    const column = `${field}_ciphertext` as const;
+    const envelope = fieldsToCheck[column];
+    const replacement = envelope && rotated(envelope, field);
+    if (replacement) patch[column] = replacement;
+  }
+  const custom = (fieldsToCheck.custom_ciphertexts ?? {}) as Record<
+    string,
+    string
+  >;
+  for (const [id, envelope] of Object.entries(custom)) {
+    const replacement = rotated(envelope, `custom:${id}`);
+    if (replacement) {
+      patch.custom_ciphertexts ??= { ...custom };
+      patch.custom_ciphertexts[id] = replacement;
     }
   }
   return { counts, patch };
@@ -49,7 +68,7 @@ async function rotateVault(
     let query = client
       .from('vault_entries')
       .select(
-        'id,tenant_id,company_id,version,login_ciphertext,secret_ciphertext,notes_ciphertext',
+        'id,tenant_id,company_id,version,login_ciphertext,secret_ciphertext,notes_ciphertext,custom_ciphertexts',
       )
       .order('id')
       .limit(100);

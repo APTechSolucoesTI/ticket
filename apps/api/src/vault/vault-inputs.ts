@@ -35,6 +35,22 @@ const versioned = {
   ticketId: scope.ticketId,
 };
 const currentPassword = z.string().min(1).max(4096);
+const equipmentLinks = {
+  equipmentId: identifier.nullable().optional(),
+  equipmentIds: z.array(identifier).max(100).optional(),
+};
+
+function validEquipmentLinks({
+  equipmentId,
+  equipmentIds,
+}: z.output<z.ZodObject<typeof equipmentLinks>>) {
+  if (equipmentIds === undefined) return true;
+  if (equipmentIds.length === 0) return equipmentId === null;
+  return (
+    new Set(equipmentIds).size === equipmentIds.length &&
+    Boolean(equipmentId && equipmentIds.includes(equipmentId))
+  );
+}
 const viewToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const port = z.number().int().min(1).max(65535);
 const endpoint = z
@@ -51,8 +67,42 @@ const protectedText = (max: number) =>
     .nullable()
     .optional()
     .transform((value) => (value === '' ? undefined : value));
+const credentialTypes = [
+  'generic',
+  'modem_admin',
+  'pppoe',
+  'wifi',
+  'vpn_user',
+  'vpn_shared_key',
+  'vpn_certificate',
+  'network_admin',
+  'network_service',
+  'network_monitoring',
+  'custom',
+] as const;
+const attributes = z.strictObject({
+  operator: text(160).optional(),
+  ssid: text(160).optional(),
+  profile: text(160).optional(),
+  protocol: text(160).optional(),
+});
+const customField = z.strictObject({
+  id: identifier,
+  label: text(80),
+  kind: z.enum(['password', 'multiline']),
+  expiresAt: z.iso.date().nullable().default(null),
+  value: protectedText(12000).refine(
+    (value) => value == null || Buffer.byteLength(value, 'utf8') <= 28000,
+  ),
+});
+const customFields = z
+  .array(customField)
+  .max(16)
+  .refine(
+    (fields) => new Set(fields.map(({ id }) => id)).size === fields.length,
+  );
 const editable = {
-  equipmentId: identifier.nullable().optional(),
+  ...equipmentLinks,
   title: text(160),
   category: z.enum(vaultCategories),
   subcategory: text(80).nullable().optional(),
@@ -61,6 +111,11 @@ const editable = {
   port: port.nullable().optional(),
   tags: z.array(text(40)).max(20).optional(),
   expiresAt: z.iso.date().nullable().optional(),
+  credentialType: z.enum(credentialTypes).optional(),
+  typeLabel: text(80).nullable().optional(),
+  purpose: text(160).nullable().optional(),
+  attributes: attributes.optional(),
+  customFields: customFields.optional(),
   login: protectedText(2048),
   secret: protectedText(2048),
   notes: protectedText(12000),
@@ -74,21 +129,39 @@ export const createInput = z
     ticketId: scope.ticketId,
     currentPassword,
   })
-  .refine((value) => Boolean(value.secret || value.notes));
+  .refine((value) =>
+    Boolean(
+      value.secret ||
+      value.notes ||
+      value.customFields?.some(({ value }) => value),
+    ),
+  )
+  .refine(
+    (value) => (value.credentialType === 'custom') === Boolean(value.typeLabel),
+  )
+  .refine(validEquipmentLinks);
 
-export const editInput = z.strictObject({
-  ...z.object(editable).partial().shape,
-  ...versioned,
-  currentPassword: currentPassword.optional(),
-});
+export const editInput = z
+  .strictObject({
+    ...z.object(editable).partial().shape,
+    ...versioned,
+    currentPassword: currentPassword.optional(),
+  })
+  .refine(validEquipmentLinks);
 
 export const writeInput = z.strictObject(versioned);
-export const transferInput = z.strictObject({
+export const detachInput = z.strictObject({
   ...versioned,
-  companyId: identifier,
-  equipmentId: identifier.nullable().optional(),
-  currentPassword,
+  equipmentId: identifier.optional(),
 });
+export const transferInput = z
+  .strictObject({
+    ...versioned,
+    companyId: identifier,
+    ...equipmentLinks,
+    currentPassword,
+  })
+  .refine(validEquipmentLinks);
 export const openInput = z.strictObject({
   ...scope,
   ...versioned,
@@ -98,7 +171,15 @@ export const closeInput = z.strictObject({ viewToken });
 export const readInput = z.strictObject({
   ...versioned,
   viewToken,
-  field: z.enum(['login', 'secret', 'notes']),
+  field: z.union([
+    z.enum(['login', 'secret', 'notes']),
+    z
+      .string()
+      .startsWith('custom:')
+      .transform((value) => value.slice(7))
+      .pipe(identifier)
+      .transform((id) => `custom:${id}` as const),
+  ]),
 });
 
 export const optionsInput = z.strictObject({
@@ -111,6 +192,9 @@ export const entryListInput = z.strictObject({
   title: text(160).optional(),
   search: text(160).optional(),
   category: z.enum(vaultCategories).optional(),
+  credentialType: z.enum(credentialTypes).optional(),
+  typeName: text(80).optional(),
+  purpose: text(160).optional(),
   subcategory: text(80).optional(),
   tag: text(40).optional(),
   expiry: z.enum(['expired', 'soon', 'valid', 'none']).optional(),
@@ -148,6 +232,7 @@ export type EntryListInput = z.output<typeof entryListInput>;
 export type OptionsInput = z.output<typeof optionsInput>;
 export type AuditInput = z.output<typeof auditInput>;
 export type CreateInput = z.output<typeof createInput>;
+export type CustomFieldInput = z.output<typeof customField>;
 export type EditInput = z.output<typeof editInput>;
 export type TransferInput = z.output<typeof transferInput>;
 export type OpenInput = z.output<typeof openInput>;

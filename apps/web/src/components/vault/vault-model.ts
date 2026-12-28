@@ -1,4 +1,9 @@
 import { differenceInCalendarDays, parseISO } from "date-fns";
+import type {
+  VaultAttributes,
+  VaultCredentialType,
+  VaultCustomField,
+} from "./vault-credential-types";
 
 export const vaultCategories = {
   email: "E-mail",
@@ -24,6 +29,7 @@ export const vaultFieldLabels = {
   notes: "Notas",
 } as const;
 export type VaultField = keyof typeof vaultFieldLabels;
+export type VaultFieldRef = VaultField | `custom:${string}`;
 export const vaultFields = Object.keys(vaultFieldLabels) as VaultField[];
 export const vaultCurrentPasswordMax = 4096;
 
@@ -32,6 +38,7 @@ export type VaultCategory = keyof typeof vaultCategories;
 export type VaultExpiry = keyof typeof vaultExpiryLabels;
 export type VaultEndpoint = { label: string | null; address: string | null; port: number | null };
 export const vaultEndpointLimit = 20;
+export const vaultEquipmentLimit = 100;
 export const vaultSubcategorySuggestions: Record<VaultCategory, readonly string[]> = {
   email: ["Caixa postal", "IMAP", "POP3", "SMTP", "Webmail"],
   site: ["Administração", "Hospedagem", "Painel", "Domínio"],
@@ -50,7 +57,14 @@ export type VaultEntry = ProtectedPresence & {
   company_name: string | null;
   equipment_id: string | null;
   equipment_name: string | null;
+  equipments?: { id: string; name: string | null }[];
   title: string;
+  credential_type?: VaultCredentialType;
+  type_label?: string | null;
+  purpose?: string | null;
+  attributes?: VaultAttributes;
+  custom_fields?: VaultCustomField[];
+  effective_expires_at?: string | null;
   category: VaultCategory;
   subcategory?: string | null;
   address: string | null;
@@ -64,6 +78,31 @@ export type VaultEntry = ProtectedPresence & {
   updated_at: string;
   version: number;
 };
+
+export function vaultEntryProtectedFields(entry: VaultEntry) {
+  const legacy = vaultFields
+    .filter(
+      (field) =>
+        !entry.credential_type || entry.credential_type === "generic" || entry[`has_${field}`],
+    )
+    .map((field) => ({
+      ref: field as VaultFieldRef,
+      label: vaultFieldLabels[field] as string,
+      present: entry[`has_${field}`],
+      expiresAt: null as string | null,
+      rotatedAt: null as string | null,
+    }));
+  return [
+    ...legacy,
+    ...(entry.custom_fields ?? []).map((field) => ({
+      ref: `custom:${field.id}` as const,
+      label: field.label,
+      present: field.has_value,
+      expiresAt: field.expires_at,
+      rotatedAt: field.rotated_at,
+    })),
+  ];
+}
 
 export function vaultEntryEndpoints(
   entry: Pick<VaultEntry, "endpoints" | "address" | "port">,
@@ -81,6 +120,14 @@ export function vaultEntryEndpoints(
 }
 
 export type VaultOption = { id: string; name: string };
+export function vaultEntryEquipments(entry: VaultEntry): VaultOption[] {
+  const links =
+    entry.equipments ??
+    (entry.equipment_id ? [{ id: entry.equipment_id, name: entry.equipment_name }] : []);
+  const normalized = links.map(({ id, name }) => ({ id, name: name ?? "Equipamento vinculado" }));
+  const primary = normalized.find(({ id }) => id === entry.equipment_id);
+  return primary ? [primary, ...normalized.filter(({ id }) => id !== primary.id)] : normalized;
+}
 export type VaultOptions = { companies: VaultOption[]; equipments: VaultOption[] };
 export type VaultResult<T> = { items: T[]; total: number; page: number; pageSize: number };
 

@@ -3,11 +3,12 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
 export type VaultField = 'login' | 'secret' | 'notes';
+export type VaultFieldRef = VaultField | `custom:${string}`;
 export type VaultCipherContext = {
   tenantId: string;
   companyId: string;
   entryId: string;
-  field: VaultField;
+  field: VaultFieldRef;
 };
 
 const format = 'v1';

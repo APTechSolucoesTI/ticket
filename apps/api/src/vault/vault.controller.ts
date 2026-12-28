@@ -15,6 +15,7 @@ import {
   auditInput,
   closeInput,
   createInput,
+  detachInput,
   editInput,
   entryListInput,
   identifier,
@@ -120,7 +121,7 @@ export class VaultController {
     return this.vault.write(
       request.auth,
       parseVault(identifier, id),
-      parseVault(writeInput, body),
+      parseVault(detachInput, body),
       'detach',
     );
   }

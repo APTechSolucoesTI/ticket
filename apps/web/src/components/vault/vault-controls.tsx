@@ -28,6 +28,8 @@ export function VaultOptionSelect({
   required = false,
   emptyLabel,
   excludeId,
+  excludeIds,
+  allowEmpty = !required,
 }: {
   kind: keyof VaultOptions;
   label: string;
@@ -40,6 +42,8 @@ export function VaultOptionSelect({
   required?: boolean;
   emptyLabel: string;
   excludeId?: string;
+  excludeIds?: readonly string[];
+  allowEmpty?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -60,7 +64,11 @@ export function VaultOptionSelect({
   });
   const loading = waitingForSearch || result.isFetching || result.isPending;
   const loaded = !loading && result.isSuccess;
-  const found = loaded ? result.data[kind].filter((option) => option.id !== excludeId) : [];
+  const found = loaded
+    ? result.data[kind].filter(
+        (option) => option.id !== excludeId && !excludeIds?.includes(option.id),
+      )
+    : [];
   const options =
     value && !searchText && (!open || loaded) && !found.some((option) => option.id === value.id)
       ? [value, ...found]
@@ -110,7 +118,7 @@ export function VaultOptionSelect({
           search={{ value: text, onValueChange: setText, maxLength: 100 }}
           emptyMessage={emptyMessage}
         >
-          {!required && !searchText && loaded && (
+          {allowEmpty && !searchText && loaded && (
             <SelectItem value={noOption}>{emptyLabel}</SelectItem>
           )}
           {options.map((option) => (

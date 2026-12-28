@@ -56,7 +56,9 @@ function fixture() {
     getCiphertexts: jest
       .fn()
       .mockResolvedValue({ secret_ciphertext: ciphertext }),
-    apply: jest.fn().mockResolvedValue(undefined),
+    apply: jest
+      .fn<ReturnType<VaultStore['apply']>, Parameters<VaultStore['apply']>>()
+      .mockResolvedValue(undefined),
     deny: jest.fn().mockResolvedValue(undefined),
     resolveScope: jest.fn().mockResolvedValue({ companyId: entry.company_id }),
     withNames: jest.fn().mockResolvedValue([entry]),
@@ -75,10 +77,183 @@ function fixture() {
     reauth as unknown as VaultReauthentication,
     views as unknown as VaultViewSessions,
   );
-  return { store, reauth, views, service };
+  return { store, reauth, views, service, crypto };
 }
 
+describe('typed fields', () => {
+  const fieldId = '8c2f6026-465e-427a-985b-e5bbae147108';
+  const field = `custom:${fieldId}` as const;
+  const actor = {
+    ...auth,
+    permissions: [
+      ...auth.permissions,
+      { module: 'cofre_senhas', action: 'create' },
+      { module: 'cofre_senhas', action: 'edit' },
+    ],
+  };
+  const draft = {
+    id: fieldId,
+    label: 'Chave Wi-Fi',
+    kind: 'password' as const,
+    expiresAt: null,
+  };
+
+  it('writes individually authenticated envelopes and requires a valid view for disclosure', async () => {
+    const { service, store, reauth, views, crypto } = fixture();
+    await service.create(actor, {
+      companyId: entry.company_id,
+      requestId: entry.id,
+      title: 'Rede de visitantes',
+      category: 'network',
+      credentialType: 'wifi',
+      purpose: 'Visitantes',
+      currentPassword: 'conta',
+      login: undefined,
+      secret: undefined,
+      notes: undefined,
+      customFields: [{ ...draft, value: 'valor sintético' }],
+    });
+    const payload = store.apply.mock.calls[0][4] as {
+      custom_fields: unknown[];
+      custom_ciphertexts: Record<string, string>;
+    };
+    expect(payload.custom_fields).toEqual([
+      { id: fieldId, label: draft.label, kind: draft.kind, expires_at: null },
+    ]);
+    expect(JSON.stringify(payload)).not.toContain('valor sintético');
+    const context = {
+      tenantId: actor.tenantId,
+      companyId: entry.company_id,
+      entryId: entry.id,
+      field,
+    };
+    expect(crypto.decrypt(payload.custom_ciphertexts[fieldId], context)).toBe(
+      'valor sintético',
+    );
+    expect(() =>
+      crypto.decrypt(payload.custom_ciphertexts[fieldId], {
+        ...context,
+        field: 'secret',
+      }),
+    ).toThrow();
+    store.getCiphertexts.mockResolvedValue({
+      custom_ciphertexts: payload.custom_ciphertexts,
+    });
+    views.assertActive.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.disclose(
+        actor,
+        entry.id,
+        { ...input, field },
+        'reveal',
+        authorization,
+      ),
+    ).rejects.toThrow();
+    expect(store.getCiphertexts).not.toHaveBeenCalled();
+    await expect(
+      service.disclose(
+        actor,
+        entry.id,
+        { ...input, field },
+        'reveal',
+        authorization,
+      ),
+    ).resolves.toEqual({ value: 'valor sintético' });
+    expect(store.apply).toHaveBeenLastCalledWith(
+      actor,
+      'reveal',
+      entry.id,
+      1,
+      { field },
+      undefined,
+    );
+    expect(reauth.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets operators change field metadata without reading values and requires confirmation to remove a protected value', async () => {
+    const { service, store, reauth } = fixture();
+    store.getEntry.mockResolvedValue({
+      ...entry,
+      has_secret: false,
+      custom_fields: [{ id: fieldId, has_value: true }],
+    });
+    await service.edit(actor, entry.id, {
+      version: 1,
+      customFields: [{ ...draft, expiresAt: '2030-01-01', value: undefined }],
+    });
+    expect(store.getCiphertexts).not.toHaveBeenCalled();
+    expect(reauth.confirm).not.toHaveBeenCalled();
+    expect(store.apply).toHaveBeenLastCalledWith(
+      actor,
+      'edit',
+      entry.id,
+      1,
+      {
+        custom_fields: [
+          {
+            id: fieldId,
+            label: draft.label,
+            kind: draft.kind,
+            expires_at: '2030-01-01',
+          },
+        ],
+      },
+      undefined,
+    );
+    await expect(
+      service.edit(actor, entry.id, {
+        version: 1,
+        currentPassword: 'conta',
+        customFields: [],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(reauth.confirm).toHaveBeenCalledWith(actor, 'conta');
+    expect(store.apply).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('credential disclosure', () => {
+  it('accepts opening from a secondary equipment and denies an unrelated device', async () => {
+    const { service, store, reauth } = fixture();
+    const operator = {
+      ...auth,
+      permissions: [
+        ...auth.permissions,
+        { module: 'equipamentos', action: 'view' },
+      ],
+    };
+    store.getEntry.mockResolvedValue({
+      ...entry,
+      equipment_id: 'primary',
+      equipment_links: [{ equipment_id: 'secondary' }],
+    });
+    await expect(
+      service.open(
+        operator,
+        entry.id,
+        {
+          equipmentId: 'secondary',
+          version: 1,
+          currentPassword: 'conta',
+        },
+        authorization,
+      ),
+    ).resolves.toMatchObject({ viewToken: input.viewToken });
+    await expect(
+      service.open(
+        operator,
+        entry.id,
+        {
+          equipmentId: 'unrelated',
+          version: 1,
+          currentPassword: 'conta',
+        },
+        authorization,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(reauth.confirm).toHaveBeenCalledTimes(1);
+  });
+
   it('confirms the account before returning details and a view session, including for view-only users', async () => {
     const { service, store, reauth } = fixture();
     const viewer = {

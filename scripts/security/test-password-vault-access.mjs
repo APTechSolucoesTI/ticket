@@ -102,6 +102,7 @@ try {
   let delayed;
   let rejectCreate = true;
   let rejectEquipmentSearch = true;
+  let typedRecord;
   await page.route(/\/backend\/vault\/entries(?:[/?].*)?$/, async (route) => {
     const url = new URL(route.request().url());
     const action = url.pathname.split("/").at(-1);
@@ -133,6 +134,7 @@ try {
               created_at: "2026-12-07T00:00:00Z",
               updated_at: "2026-12-07T00:00:00Z",
               version: 7,
+              ...(typedRecord && pageNo === 1 ? typedRecord : {}),
             },
           ],
           total: 11,
@@ -164,8 +166,15 @@ try {
             id,
             company_id: "company-id",
             company_name: "Empresa de teste",
-            equipment_id: null,
-            equipment_name: null,
+            equipment_id: id === "entry-1" ? "test-equipment" : null,
+            equipment_name: id === "entry-1" ? "Equipamento de teste" : null,
+            equipments:
+              id === "entry-1"
+                ? [
+                    { id: "test-equipment", name: "Equipamento de teste" },
+                    { id: "test-switch", name: "Switch de teste" },
+                  ]
+                : [],
             title: id === "entry-id" ? "Servidor de teste" : "Primeira credencial",
             category: "email",
             subcategory: "SMTP",
@@ -185,6 +194,7 @@ try {
             created_at: "2026-12-07T00:00:00Z",
             updated_at: "2026-12-07T00:00:00Z",
             version: 7,
+            ...(id === typedRecord?.id ? typedRecord : {}),
           },
         },
       });
@@ -196,6 +206,29 @@ try {
         json: { message: "Operação temporariamente indisponível." },
       });
       return;
+    }
+    if (action === "entries" && requests.at(-1).body.credentialType === "wifi") {
+      const { title, purpose, attributes, customFields } = requests.at(-1).body;
+      typedRecord = {
+        id: "typed-entry",
+        title,
+        purpose,
+        attributes,
+        category: "network",
+        credential_type: "wifi",
+        has_login: false,
+        has_secret: false,
+        has_notes: false,
+        custom_fields: customFields.map(({ id, label, kind, expiresAt }) => ({
+          id,
+          label,
+          kind,
+          has_value: true,
+          expires_at: expiresAt,
+          rotated_at: "2026-12-07T00:00:00Z",
+        })),
+        effective_expires_at: customFields[0].expiresAt,
+      };
     }
     if (action === "copy" || action === "reveal")
       await route.fulfill({ json: { value: "Synthetic protected value" } });
@@ -219,7 +252,9 @@ try {
         equipments:
           companyId === "company-id" && search === "Equipamento de teste"
             ? [{ id: "test-equipment", name: "Equipamento de teste" }]
-            : [],
+            : companyId === "company-id" && search === "Switch de teste"
+              ? [{ id: "test-switch", name: "Switch de teste" }]
+              : [],
       },
     });
   });
@@ -455,7 +490,7 @@ try {
     if (width < 640) {
       assert.ok(create.height >= 44);
       const search = await page
-        .getByRole("textbox", { name: "Buscar credenciais por título, subcategoria ou endpoint" })
+        .getByRole("textbox", { name: /Buscar credenciais por título/ })
         .boundingBox();
       assert.ok(search && search.width >= 224, "mobile search leaves room for the placeholder");
       await button("Mais ações para Primeira credencial").click();
@@ -478,7 +513,7 @@ try {
     pageSize: "10",
   });
   await page
-    .getByRole("textbox", { name: "Buscar credenciais por título, subcategoria ou endpoint" })
+    .getByRole("textbox", { name: /Buscar credenciais por título/ })
     .fill("smtp.example.test");
   await page.clock.runFor(400);
   await page.getByRole("table").getByText("Primeira credencial", { exact: true }).waitFor();
@@ -506,8 +541,16 @@ try {
   assert.equal(await subcategory.inputValue(), "");
   await selectOption("Categoria", "E-mail");
   assert.equal(await subcategory.inputValue(), "SMTP");
-  await edit.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await button("Tornar principal Switch de teste").click();
+  assert.equal(await combobox("Equipamento principal").innerText(), "Switch de teste");
+  await edit.getByRole("button", { name: "Salvar credencial", exact: true }).click();
   await edit.waitFor({ state: "detached" });
+  assert.deepEqual(requests.filter(({ method }) => method === "PATCH").at(-1).body, {
+    version: 7,
+    ticketId: "ticket-id",
+    equipmentId: "test-switch",
+    equipmentIds: ["test-switch", "test-equipment"],
+  });
   await button("Auditoria").click();
   await page
     .getByRole("table", { name: "Eventos de auditoria" })
@@ -550,7 +593,7 @@ try {
   }
   await chooseRowAction("Transferir para outro cliente");
   await selectOption("Cliente de destino", "Outra empresa", "Outra empresa");
-  assert.equal(await combobox("Equipamento de destino").innerText(), "Sem equipamento");
+  assert.equal(await combobox("Equipamento principal").innerText(), "Sem equipamento");
   await password.fill(requestBody.currentPassword);
   delayed = new Promise((resolve) => {
     release = resolve;
@@ -639,8 +682,8 @@ try {
   });
 
   await button("Cadastrar teste").click();
-  const equipment = combobox("Equipamento");
-  const equipmentOptions = selectDialog("Equipamento");
+  const equipment = combobox("Equipamento principal");
+  const equipmentOptions = selectDialog("Equipamento principal");
   const equipmentSearch = equipmentOptions.getByRole("combobox", { name: "Buscar opções" });
   assert.equal(await equipment.isDisabled(), true);
   await selectOption("Cliente", "Empresa de teste");
@@ -662,9 +705,14 @@ try {
     search: "Equipamento de teste",
   });
   assert.equal(await equipment.innerText(), "Equipamento de teste");
+  await selectOption("Adicionar equipamento", "Switch de teste", "Switch de teste");
+  await button("Tornar principal Switch de teste").click();
+  assert.equal(await equipment.innerText(), "Switch de teste");
+  assert.equal(await button("Remover Equipamento de teste").count(), 1);
   await selectOption("Cliente", "Outra empresa", "Outra empresa");
   assert.deepEqual(optionQueries.at(-1), { search: "Outra empresa" });
   assert.equal(await equipment.innerText(), "Sem equipamento");
+  assert.equal(await button("Remover Equipamento de teste").count(), 0);
   await combobox("Categoria").press("ArrowDown");
   const categoryOptions = selectDialog("Categoria");
   await categoryOptions.getByRole("combobox", { name: "Buscar opções" }).fill("Servidor");
@@ -766,6 +814,78 @@ try {
   await auditTable.getByText("Pessoa de teste", { exact: true }).waitFor();
   assert.equal(await auditTable.getByText("ticket-id", { exact: true }).count(), 0);
 
+  await button("Credenciais").click();
+  await button("Nova credencial").click();
+  await selectOption("Cliente", "Empresa de teste");
+  await selectOption("Tipo de credencial", "Wi-Fi");
+  await page.getByLabel("Título", { exact: true }).fill("Rede Wi-Fi sintética");
+  await page.getByLabel("SSID", { exact: true }).fill("Visita-5G");
+  await page.getByLabel("Finalidade", { exact: true }).fill("Visitantes");
+  const wifiField = page.getByRole("group", { name: "Senha Wi-Fi", exact: true });
+  const wifiPassword = wifiField.getByLabel("Senha Wi-Fi", { exact: true });
+  await wifiPassword.fill("senha sintética do modelo");
+  assert.equal(await wifiPassword.getAttribute("type"), "text");
+  await page.getByLabel("Expiração do campo", { exact: true }).first().fill("2030-02-01");
+  assert.equal(await wifiPassword.getAttribute("type"), "password");
+  await page.setViewportSize({ width: 390, height: 900 });
+  const typedModal = page.getByRole("dialog", { name: "Nova credencial" });
+  const typedBounds = await typedModal.boundingBox();
+  assert.ok(typedBounds && typedBounds.x >= 0 && typedBounds.x + typedBounds.width <= 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await password.fill(requestBody.currentPassword);
+  await button("Salvar credencial").click();
+  await typedModal.waitFor({ state: "detached" });
+  const typedCreate = requests.at(-1).body;
+  assert.deepEqual(typedCreate.attributes, { ssid: "Visita-5G" });
+  assert.equal(typedCreate.purpose, "Visitantes");
+  assert.deepEqual(
+    typedCreate.customFields.map(({ label, value, expiresAt }) => ({ label, value, expiresAt })),
+    [{ label: "Senha Wi-Fi", value: "senha sintética do modelo", expiresAt: "2030-02-01" }],
+  );
+  await button("Visualizar Rede Wi-Fi sintética").click();
+  await unlock();
+  const typedDetails = page.getByRole("dialog", { name: "Rede Wi-Fi sintética" });
+  await typedDetails.getByText("Visita-5G", { exact: true }).waitFor();
+  assert.equal(await secret.count(), 0);
+  const openCount = requests.filter(({ action }) => action === "open").length;
+  await button("Revelar Senha Wi-Fi").click();
+  await secret.waitFor();
+  assert.equal(requests.at(-1).body.field, `custom:${typedCreate.customFields[0].id}`);
+  assert.equal(requests.filter(({ action }) => action === "open").length, openCount);
+  await button("Ocultar Senha Wi-Fi").click();
+  await secret.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await typedDetails.waitFor({ state: "detached" });
+  await button("Editar Rede Wi-Fi sintética").click();
+  await unlock();
+  const typedEdit = page.getByRole("dialog", { name: "Editar credencial" });
+  await typedEdit.waitFor();
+  assert.equal(await wifiPassword.inputValue(), "");
+  assert.equal(await password.count(), 0);
+  await wifiField.getByLabel("Expiração do campo", { exact: true }).fill("2031-03-01");
+  assert.equal(await password.count(), 0);
+  await button("Salvar credencial").click();
+  await typedEdit.waitFor({ state: "detached" });
+  const typedEditBody = requests.filter(({ method }) => method === "PATCH").at(-1).body;
+  assert.deepEqual(typedEditBody.customFields, [
+    {
+      id: typedCreate.customFields[0].id,
+      label: "Senha Wi-Fi",
+      kind: "password",
+      expiresAt: "2031-03-01",
+    },
+  ]);
+  assert.equal(typedEditBody.currentPassword, undefined);
+  await button("Filtros").click();
+  await selectOption("Tipo de credencial", "Wi-Fi");
+  const filteredList = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("purpose") === "Visitantes",
+  );
+  await page.getByLabel("Finalidade", { exact: true }).fill("Visitantes");
+  await page.clock.runFor(450);
+  const filteredRequest = await filteredList;
+  assert.equal(new URL(filteredRequest.url()).searchParams.get("credentialType"), "wifi");
+
   assert.deepEqual(errors, []);
   console.log(
     "PASS protected fields stay masked until confirmation, expire, and clear on blur, dismissal and session change",
@@ -781,6 +901,9 @@ try {
   );
   console.log(
     "PASS transfer, detach and delete preserve ticket scope and pending writes prevent user dismissal",
+  );
+  console.log(
+    "PASS Wi-Fi presets save and edit labeled fields, filter by purpose, and reveal by field after one confirmation",
   );
 } finally {
   await browser?.close();

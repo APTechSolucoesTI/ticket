@@ -270,5 +270,136 @@ select ok((select address is null and port is null and subcategory is null and e
   'clearing canonical metadata clears both legacy columns as well');
 reset role;
 
+insert into apticket.companies(id, tenant_id, name) values
+  ('db300000-0000-4000-8000-000000000004', 'db100000-0000-4000-8000-000000000001', 'Vault multi-link destination');
+insert into apticket.equipments(id, tenant_id, company_id, name) values
+  ('db400000-0000-4000-8000-000000000004', 'db100000-0000-4000-8000-000000000001', 'db300000-0000-4000-8000-000000000001', 'Access point'),
+  ('db400000-0000-4000-8000-000000000005', 'db100000-0000-4000-8000-000000000001', 'db300000-0000-4000-8000-000000000001', 'Switch'),
+  ('db400000-0000-4000-8000-000000000006', 'db100000-0000-4000-8000-000000000001', 'db300000-0000-4000-8000-000000000004', 'Destination access point'),
+  ('db400000-0000-4000-8000-000000000007', 'db100000-0000-4000-8000-000000000001', 'db300000-0000-4000-8000-000000000004', 'Destination switch');
+set local role authenticated;
+select throws_ok($$select * from apticket.vault_entry_equipments$$, '42501', null, 'browser cannot read equipment links');
+reset role;
+set local role service_role;
+create function pg_temp.apply_multi_vault(action text, version integer, payload jsonb)
+returns void language sql as $$
+  select pg_temp.apply_vault(action, version, payload, entry_id => 'db500000-0000-4000-8000-000000000003');
+$$;
+select lives_ok($$select pg_temp.apply_multi_vault('create', null, '{
+  "company_id":"db300000-0000-4000-8000-000000000001", "title":"Rede compartilhada", "category":"network",
+  "equipment_id":"db400000-0000-4000-8000-000000000001",
+  "equipment_ids":["db400000-0000-4000-8000-000000000004","db400000-0000-4000-8000-000000000001","db400000-0000-4000-8000-000000000005"],
+  "secret_ciphertext":"v1.k2026.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.YQ"
+}')$$, 'a credential can link several devices with a separate primary');
+select is((select count(*) from apticket.vault_entry_equipments where entry_id = 'db500000-0000-4000-8000-000000000003'),
+  3::bigint, 'the primary and the two additional devices are searchable links');
+select throws_ok($$select pg_temp.apply_multi_vault('edit', 1, '{
+  "equipment_id":"db400000-0000-4000-8000-000000000001",
+  "equipment_ids":["db400000-0000-4000-8000-000000000001","db400000-0000-4000-8000-000000000007"]
+}')$$, '42501', 'vault_access_denied', 'additional links cannot reach other clients');
+select throws_ok($$select pg_temp.apply_multi_vault('edit', 1, '{
+  "equipment_id":"db400000-0000-4000-8000-000000000001",
+  "equipment_ids":["db400000-0000-4000-8000-000000000001","db400000-0000-4000-8000-000000000003"]
+}')$$, '42501', 'vault_access_denied', 'additional links cannot reach other tenants');
+select throws_ok($$select pg_temp.apply_multi_vault('edit', 1, '{
+  "equipment_id":"db400000-0000-4000-8000-000000000001",
+  "equipment_ids":["db400000-0000-4000-8000-000000000004"]
+}')$$, '22023', 'vault_invalid_payload', 'the primary must be in the linked set');
+select throws_ok($$select pg_temp.apply_multi_vault('edit', 1, '{
+  "equipment_id":"db400000-0000-4000-8000-000000000001",
+  "equipment_ids":["db400000-0000-4000-8000-000000000001","db400000-0000-4000-8000-000000000001"]
+}')$$, '22023', 'vault_invalid_payload', 'duplicate equipment is rejected');
+select lives_ok($$select pg_temp.apply_multi_vault('edit', 1, '{"equipment_id":"db400000-0000-4000-8000-000000000004"}')$$,
+  'a single-equipment legacy update can promote a secondary');
+select lives_ok($$select pg_temp.apply_multi_vault('detach', 2, '{"equipment_id":"db400000-0000-4000-8000-000000000004"}')$$,
+  'detaching the primary promotes a remaining link');
+select is((select equipment_id from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000003'),
+  'db400000-0000-4000-8000-000000000005'::uuid, 'remaining link becomes primary and the legacy mirror is updated');
+select ok(exists(select 1 from apticket.vault_audit where entry_id = 'db500000-0000-4000-8000-000000000003'
+  and action = 'detach' and equipment_id = 'db400000-0000-4000-8000-000000000004' and 'equipment_ids' = any(changed_fields)),
+  'detach audits the removed link and the updated set without storing protected fields');
+reset role;
+select throws_ok($$delete from apticket.equipments where id = 'db400000-0000-4000-8000-000000000005'$$,
+  '23503', null, 'equipment still linked to a credential cannot be deleted');
+set local role service_role;
+select lives_ok($$select pg_temp.apply_multi_vault('transfer', 3, '{
+  "company_id":"db300000-0000-4000-8000-000000000004",
+  "equipment_id":"db400000-0000-4000-8000-000000000006",
+  "equipment_ids":["db400000-0000-4000-8000-000000000007","db400000-0000-4000-8000-000000000006"],
+  "login_ciphertext":null,"secret_ciphertext":"v1.k2026.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBA.Yg","notes_ciphertext":null
+}')$$, 'transfer replaces the origin links with equipment from the destination company');
+select is((select array_agg(equipment_id order by equipment_id) from apticket.vault_entry_equipments
+  where entry_id = 'db500000-0000-4000-8000-000000000003'),
+  array['db400000-0000-4000-8000-000000000006','db400000-0000-4000-8000-000000000007']::uuid[],
+  'transfer removes all origin equipment and preserves only destination links');
+select lives_ok($$select pg_temp.apply_multi_vault('detach', 4, '{"equipment_id":"db400000-0000-4000-8000-000000000007"}')$$,
+  'a secondary can be detached independently');
+select is((select equipment_id from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000003'),
+  'db400000-0000-4000-8000-000000000006'::uuid, 'detaching a secondary preserves the primary');
+select lives_ok($$select pg_temp.apply_multi_vault('delete', 5, '{}')$$, 'credential deletion succeeds with equipment links');
+select is((select count(*) from apticket.vault_entry_equipments where entry_id = 'db500000-0000-4000-8000-000000000003'),
+  0::bigint, 'credential deletion clears all its links');
+reset role;
+
+set local role service_role;
+create function pg_temp.apply_typed_vault(action text, version integer, payload jsonb)
+returns void language sql as $$
+  select pg_temp.apply_vault(action, version, payload, entry_id => 'db500000-0000-4000-8000-000000000004');
+$$;
+select lives_ok($$select pg_temp.apply_typed_vault('create', null, '{
+  "company_id":"db300000-0000-4000-8000-000000000001", "title":"Rede local", "category":"network",
+  "credential_type":"wifi", "purpose":"Visitantes", "attributes":{"ssid":"Visitantes-5G"},
+  "expires_at":"2031-01-01",
+  "custom_fields":[
+    {"id":"db600000-0000-4000-8000-000000000001","label":"Senha Wi-Fi","kind":"password","expires_at":"2030-01-10"},
+    {"id":"db600000-0000-4000-8000-000000000002","label":"Nota de configuração","kind":"multiline","expires_at":"2029-01-01"}
+  ],
+  "custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2026.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.YQ"}
+}')$$, 'typed credential accepts a custom envelope without a legacy password');
+select ok((select credential_type = 'wifi' and inventory_search_text like '%Visitantes-5G%'
+  and effective_expires_at = '2030-01-10' and custom_fields->0->>'rotated_at' is not null
+  and custom_fields->1->'has_value' = 'false'
+  from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000004'),
+  'inventory finds metadata and uses the earliest expiry of populated fields');
+select throws_ok($$select pg_temp.apply_typed_vault('reveal', 1, '{"field":"custom:db600000-0000-4000-8000-000000000002"}')$$,
+  'P0002', 'vault_not_found', 'empty protected fields are unavailable for disclosure');
+select lives_ok($$select pg_temp.apply_typed_vault('copy', 1, '{"field":"custom:db600000-0000-4000-8000-000000000001"}')$$,
+  'requesting a copy audits the specific protected field');
+select is((select protected_field_events from apticket.vault_audit
+  where entry_id = 'db500000-0000-4000-8000-000000000004' and action = 'copy'),
+  '[{"id":"db600000-0000-4000-8000-000000000001","label":"Senha Wi-Fi","action":"copy"}]'::jsonb,
+  'audit records field identity and a label snapshot without including the value');
+select throws_ok($$select pg_temp.apply_typed_vault('edit', 1, '{"custom_fields":[],"custom_ciphertexts":{}}')$$,
+  '23514', 'vault_integrity_violation', 'the last protected value cannot be removed');
+select throws_ok($$select pg_temp.apply_typed_vault('edit', 1, '{"custom_fields":[
+  {"id":"db600000-0000-4000-8000-000000000001","label":"Senha Wi-Fi","kind":"password","value":"plaintext"}
+]}')$$, '22023', 'vault_invalid_custom_fields', 'the RPC rejects plaintext keys in public field metadata');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 1, '{
+  "custom_fields":[{"id":"db600000-0000-4000-8000-000000000001","label":"Senha de visitantes","kind":"password","expires_at":"2032-01-01"}],
+  "custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2026.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBA.Yg"}
+}')$$, 'replacement can rotate a field and change its expiry independently');
+select ok(exists(select 1 from apticket.vault_audit where entry_id = 'db500000-0000-4000-8000-000000000004'
+  and action = 'edit' and protected_field_events @> '[{"label":"Senha de visitantes","action":"rotated"}]'),
+  'rotation history names the field whose value was replaced');
+create temporary table typed_rotation_snapshot as
+  select custom_fields from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000004';
+select lives_ok($$select apticket.vault_apply(
+  'db100000-0000-4000-8000-000000000001', null, 'rotate', 'db500000-0000-4000-8000-000000000004', 2,
+  '{"custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2027.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCA.Yw"}}', null, null
+)$$, 'system key rotation can reencrypt each custom value');
+select lives_ok($$select pg_temp.apply_typed_vault('transfer', 3, '{
+  "company_id":"db300000-0000-4000-8000-000000000004","equipment_id":"db400000-0000-4000-8000-000000000006",
+  "login_ciphertext":null,"secret_ciphertext":null,"notes_ciphertext":null,
+  "custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2027.DDDDDDDDDDDDDDDD.DDDDDDDDDDDDDDDDDDDDDA.ZA"}
+}')$$, 'transfer replaces the custom envelope and can link a destination device');
+select is((select equipment_id from apticket.vault_entry_equipments
+  where entry_id = 'db500000-0000-4000-8000-000000000004'),
+  'db400000-0000-4000-8000-000000000006'::uuid,
+  'a typed credential retains the destination link for the cross-tenant matrix');
+select is((select custom_fields from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000004'),
+  (select custom_fields from typed_rotation_snapshot),
+  'system key rotation and transfer preserve field metadata including the last value rotation');
+reset role;
+
 select * from finish();
 rollback;

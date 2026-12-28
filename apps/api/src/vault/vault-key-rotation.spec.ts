@@ -16,6 +16,36 @@ const mixed = {
 };
 
 describe('vault key rotation', () => {
+  it('reciphers only custom fields on the previous key and preserves their identifiers', () => {
+    const first = '8c2f6026-465e-427a-985b-e5bbae147108';
+    const second = '8c2f6026-465e-427a-985b-e5bbae147109';
+    const firstField = { ...context, field: `custom:${first}` as const };
+    const secondField = { ...context, field: `custom:${second}` as const };
+    const newEnvelope = active.encrypt('novo', secondField);
+    const { counts, patch } = prepareVaultRotation(
+      active,
+      context,
+      {
+        ...mixed,
+        custom_ciphertexts: {
+          [first]: previous.encrypt('antigo', firstField),
+          [second]: newEnvelope,
+        },
+      },
+      true,
+    );
+    expect(counts).toEqual(
+      new Map([
+        ['next', 2],
+        ['old', 2],
+      ]),
+    );
+    expect(patch.custom_ciphertexts?.[second]).toBe(newEnvelope);
+    expect(active.decrypt(patch.custom_ciphertexts![first], firstField)).toBe(
+      'antigo',
+    );
+  });
+
   it('checks every field and rewrites only envelopes using retired keys', () => {
     const { counts, patch } = prepareVaultRotation(
       active,

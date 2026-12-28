@@ -27,15 +27,16 @@ import {
   vaultCategories,
   vaultCurrentPasswordMax,
   vaultEntryEndpoints,
+  vaultEntryEquipments,
+  vaultEntryProtectedFields,
   vaultErrorMessage,
-  vaultFieldLabels,
-  vaultFields,
   type VaultEntry,
-  type VaultField,
+  type VaultFieldRef,
 } from "./vault-model";
 import { VaultProtectedInput } from "./vault-protected-input";
+import { vaultAttributeKeys, vaultAttributeLabels, vaultTypeLabel } from "./vault-credential-types";
 
-type Intent = { action: "reveal" | "copy"; field: VaultField };
+type Intent = { action: "reveal" | "copy"; field: VaultFieldRef };
 type Disclosure = Intent & { value: string; expiresAt: number };
 type ViewGrant = { entryId: string; viewToken: string; session: string; expiresAt: number };
 type OpenResult = { entry: VaultEntry; viewToken: string; expiresIn: number };
@@ -58,6 +59,7 @@ type VaultAccessDialogProps = {
   entry: VaultEntry;
   allowReveal: boolean;
   ticketId?: string;
+  equipmentId?: string;
   onClose: () => void;
   restoreFocus: (event: Event) => void;
   onActivity: () => void;
@@ -69,6 +71,7 @@ export function VaultAccessDialog(props: VaultAccessDialogProps) {
     props.entry.id,
     props.entry.version,
     props.ticketId,
+    props.equipmentId,
     Boolean(props.onAuthorizedForEdit),
   ]);
   return <VaultAccessDialogSession key={key} {...props} />;
@@ -78,6 +81,7 @@ function VaultAccessDialogSession({
   entry,
   allowReveal,
   ticketId,
+  equipmentId,
   onClose,
   restoreFocus,
   onActivity,
@@ -212,6 +216,7 @@ function VaultAccessDialogSession({
         version: entry.version,
         currentPassword,
         ticketId,
+        equipmentId,
       });
       const expiresIn = opened?.expiresIn ?? defaultGrantSeconds;
       const next = opened?.viewToken
@@ -284,7 +289,14 @@ function VaultAccessDialogSession({
 
   async function disclose(intent: Intent, trigger: HTMLButtonElement) {
     const active = grantForDisclosure();
-    if (!active || !details?.[`has_${intent.field}`]) return;
+    if (
+      !active ||
+      !details ||
+      !vaultEntryProtectedFields(details).some(
+        (field) => field.ref === intent.field && field.present,
+      )
+    )
+      return;
     const pending = action.start();
     if (!pending) return;
     origin.current = trigger;
@@ -382,71 +394,80 @@ function VaultAccessDialogSession({
           <>
             <VaultEntryDetails entry={details} />
             <ul className="divide-y rounded-md border">
-              {vaultFields.map((field) => {
-                const present = details[`has_${field}`];
-                const active =
-                  visibleDisclosure?.action === "reveal" && visibleDisclosure.field === field;
-                return (
-                  <li className="grid gap-2 p-3" key={field}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="block text-sm font-semibold">
-                          {vaultFieldLabels[field]}
-                        </span>
-                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                          {present && !active && (
-                            <LockKeyhole className="size-3" aria-hidden="true" />
+              {vaultEntryProtectedFields(details).map(
+                ({ ref: field, present, label, expiresAt, rotatedAt }) => {
+                  const active =
+                    visibleDisclosure?.action === "reveal" && visibleDisclosure.field === field;
+                  return (
+                    <li className="grid gap-2 p-3" key={field}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="block text-sm font-semibold">{label}</span>
+                          {expiresAt && (
+                            <span className="block text-xs text-muted-foreground">
+                              Expira em {format(parseISO(expiresAt), "dd/MM/yyyy")}
+                            </span>
                           )}
-                          {active
-                            ? "Visível por até 30 segundos"
-                            : present
-                              ? "Oculto"
-                              : "Sem conteúdo"}
-                        </span>
-                      </div>
-                      {allowReveal && present && (
-                        <div className="flex flex-wrap gap-1">
-                          <Button
-                            variant="outline"
-                            type="button"
-                            size="sm"
-                            className={vaultButtonClass}
-                            aria-label={`${active ? "Ocultar" : "Revelar"} ${vaultFieldLabels[field]}`}
-                            disabled={action.busy}
-                            onClick={(event) =>
-                              active
-                                ? setDisclosure(null)
-                                : void disclose({ action: "reveal", field }, event.currentTarget)
-                            }
-                          >
-                            {active ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-                            {active ? "Ocultar" : "Revelar"}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            type="button"
-                            size="sm"
-                            className={vaultButtonClass}
-                            aria-label={`Copiar ${vaultFieldLabels[field]}`}
-                            disabled={action.busy}
-                            onClick={(event) =>
-                              void disclose({ action: "copy", field }, event.currentTarget)
-                            }
-                          >
-                            <Copy aria-hidden="true" />
-                            Copiar
-                          </Button>
+                          {rotatedAt && (
+                            <span className="block text-xs text-muted-foreground">
+                              Valor atualizado em {format(parseISO(rotatedAt), "dd/MM/yyyy")}
+                            </span>
+                          )}
+                          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                            {present && !active && (
+                              <LockKeyhole className="size-3" aria-hidden="true" />
+                            )}
+                            {active
+                              ? "Visível por até 30 segundos"
+                              : present
+                                ? "Oculto"
+                                : "Sem conteúdo"}
+                          </span>
                         </div>
+                        {allowReveal && present && (
+                          <div className="flex flex-wrap gap-1">
+                            <Button
+                              variant="outline"
+                              type="button"
+                              size="sm"
+                              className={vaultButtonClass}
+                              aria-label={`${active ? "Ocultar" : "Revelar"} ${label}`}
+                              disabled={action.busy}
+                              onClick={(event) =>
+                                active
+                                  ? setDisclosure(null)
+                                  : void disclose({ action: "reveal", field }, event.currentTarget)
+                              }
+                            >
+                              {active ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                              {active ? "Ocultar" : "Revelar"}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              type="button"
+                              size="sm"
+                              className={vaultButtonClass}
+                              aria-label={`Copiar ${label}`}
+                              disabled={action.busy}
+                              onClick={(event) =>
+                                void disclose({ action: "copy", field }, event.currentTarget)
+                              }
+                            >
+                              <Copy aria-hidden="true" />
+                              Copiar
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                      {active && (
+                        <p className="select-text whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-sm">
+                          {visibleDisclosure.value}
+                        </p>
                       )}
-                    </div>
-                    {active && (
-                      <p className="select-text whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-sm">
-                        {visibleDisclosure.value}
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
+                    </li>
+                  );
+                },
+              )}
             </ul>
             {visibleDisclosure?.action === "copy" && (
               <div className="grid gap-2 rounded-md border p-3">
@@ -537,6 +558,7 @@ function VaultAccessDialogSession({
 function VaultEntryDetails({ entry }: { entry: VaultEntry }) {
   const endpointHeading = useId();
   const endpoints = vaultEntryEndpoints(entry);
+  const equipments = vaultEntryEquipments(entry);
   return (
     <>
       <dl className="grid gap-2 rounded-md border bg-muted/25 p-3 text-sm sm:grid-cols-2">
@@ -545,8 +567,25 @@ function VaultEntryDetails({ entry }: { entry: VaultEntry }) {
           <dd className="break-words">{entry.company_name ?? "Cliente do registro"}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Equipamento</dt>
-          <dd className="break-words">{entry.equipment_name ?? "—"}</dd>
+          <dt className="text-xs text-muted-foreground">Equipamentos vinculados</dt>
+          <dd className="break-words">
+            {equipments.length ? (
+              <ul className="grid gap-1">
+                {equipments.map(({ id, name }) => (
+                  <li key={id}>
+                    {name}
+                    {id === entry.equipment_id && (
+                      <span className="ml-2 text-xs font-medium text-muted-foreground">
+                        Principal
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              "—"
+            )}
+          </dd>
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Categoria</dt>
@@ -557,7 +596,26 @@ function VaultEntryDetails({ entry }: { entry: VaultEntry }) {
           <dd className="break-words">{entry.subcategory ?? "—"}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Expiração</dt>
+          <dt className="text-xs text-muted-foreground">Tipo de credencial</dt>
+          <dd className="break-words">{vaultTypeLabel(entry)}</dd>
+        </div>
+        {entry.purpose && (
+          <div>
+            <dt className="text-xs text-muted-foreground">Finalidade</dt>
+            <dd className="break-words">{entry.purpose}</dd>
+          </div>
+        )}
+        {vaultAttributeKeys.map(
+          (key) =>
+            entry.attributes?.[key] && (
+              <div key={key}>
+                <dt className="text-xs text-muted-foreground">{vaultAttributeLabels[key]}</dt>
+                <dd className="break-words">{entry.attributes[key]}</dd>
+              </div>
+            ),
+        )}
+        <div>
+          <dt className="text-xs text-muted-foreground">Expiração do registro</dt>
           <dd className="tabular-nums">
             {entry.expires_at
               ? format(parseISO(entry.expires_at.slice(0, 10)), "dd/MM/yyyy")

@@ -17,10 +17,13 @@ import type {
 } from './vault-inputs';
 
 export const metadataColumns =
-  'id,company_id,equipment_id,title,category,subcategory,address,port,endpoints,tags,expires_at,has_login,has_secret,has_notes,created_by,updated_by,created_at,updated_at,version';
-const ciphertextColumns = 'login_ciphertext,secret_ciphertext,notes_ciphertext';
+  'id,company_id,equipment_id,title,category,subcategory,address,port,endpoints,tags,expires_at,has_login,has_secret,has_notes,created_by,updated_by,created_at,updated_at,version,credential_type,type_label,purpose,attributes,custom_fields,effective_expires_at';
+const linkedMetadataColumns =
+  `${metadataColumns},equipment_links:vault_entry_equipments(equipment_id,equipment:equipments!vault_entry_equipments_equipment_fk(name))` as const;
+const ciphertextColumns =
+  'login_ciphertext,secret_ciphertext,notes_ciphertext,custom_ciphertexts';
 const auditColumns =
-  'id,actor_id,entry_id,company_id,destination_company_id,equipment_id,ticket_id,action,attempted_action,changed_fields,created_at';
+  'id,actor_id,entry_id,company_id,destination_company_id,equipment_id,ticket_id,action,attempted_action,changed_fields,protected_field_events,created_at';
 
 type VaultRow = Database['apticket']['Tables']['vault_entries']['Row'];
 export type VaultEntry = Pick<
@@ -44,11 +47,22 @@ export type VaultEntry = Pick<
   | 'created_at'
   | 'updated_at'
   | 'version'
->;
+> & {
+  credential_type?: string;
+  type_label?: string | null;
+  purpose?: string | null;
+  attributes?: Json;
+  custom_fields?: Json;
+  effective_expires_at?: string | null;
+  equipment_links?: {
+    equipment_id: string;
+    equipment: { name: string } | null;
+  }[];
+};
 type Ciphertexts = Pick<
   VaultRow,
   'login_ciphertext' | 'secret_ciphertext' | 'notes_ciphertext'
->;
+> & { custom_ciphertexts?: Json };
 export type VaultAttempt =
   | 'list'
   | 'detail'
@@ -220,7 +234,7 @@ export class VaultStore {
   async getEntry(auth: AuthContext, id: string): Promise<VaultEntry> {
     let query = this.db
       .from('vault_entries')
-      .select(metadataColumns)
+      .select(linkedMetadataColumns)
       .eq('tenant_id', auth.tenantId)
       .eq('id', id);
     if (!hasVaultAccess(auth, 'equipamentos'))
@@ -253,18 +267,28 @@ export class VaultStore {
 
   async list(auth: AuthContext, input: EntryListInput) {
     const { companyId, equipmentId } = await this.resolveScope(auth, input);
+    const columns = equipmentId
+      ? (`${linkedMetadataColumns},equipment_match:vault_entry_equipments!inner()` as const)
+      : linkedMetadataColumns;
     let query = this.db
       .from('vault_entries')
-      .select(metadataColumns, { count: 'exact' })
+      .select(columns, { count: 'exact' })
       .eq('tenant_id', auth.tenantId);
     if (companyId) query = query.eq('company_id', companyId);
-    if (equipmentId) query = query.eq('equipment_id', equipmentId);
+    if (equipmentId)
+      query = query.eq('equipment_match.equipment_id', equipmentId);
     if (!hasVaultAccess(auth, 'equipamentos'))
       query = query.is('equipment_id', null);
     if (input.category) query = query.eq('category', input.category);
+    if (input.credentialType)
+      query = query.eq('credential_type', input.credentialType);
+    if (input.typeName)
+      query = query.ilike('type_label', searchPattern(input.typeName));
+    if (input.purpose)
+      query = query.ilike('purpose', searchPattern(input.purpose));
     if (input.title) query = query.ilike('title', searchPattern(input.title));
     if (input.search)
-      query = query.ilike('search_text', searchPattern(input.search));
+      query = query.ilike('inventory_search_text', searchPattern(input.search));
     if (input.subcategory)
       query = query.ilike('subcategory', searchPattern(input.subcategory));
     if (input.tag) {
@@ -275,66 +299,71 @@ export class VaultStore {
       const { today, upcoming } = datesForExpiry();
       switch (input.expiry) {
         case 'expired':
-          query = query.lt('expires_at', today);
+          query = query.lt('effective_expires_at', today);
           break;
         case 'soon':
-          query = query.gte('expires_at', today).lte('expires_at', upcoming);
+          query = query
+            .gte('effective_expires_at', today)
+            .lte('effective_expires_at', upcoming);
           break;
         case 'valid':
-          query = query.gt('expires_at', upcoming);
+          query = query.gt('effective_expires_at', upcoming);
           break;
         case 'none':
-          query = query.is('expires_at', null);
+          query = query.is('effective_expires_at', null);
           break;
       }
     }
     const ordered = query
-      .order(input.sort, {
-        ascending: input.direction === 'asc',
-        nullsFirst: false,
-      })
+      .order(
+        input.sort === 'expires_at' ? 'effective_expires_at' : input.sort,
+        {
+          ascending: input.direction === 'asc',
+          nullsFirst: false,
+        },
+      )
       .order('id');
     const { rows, ...pagination } = await readPage(input, (page) =>
-      ordered.range(...range({ page, pageSize: input.pageSize })),
+      ordered
+        .range(...range({ page, pageSize: input.pageSize }))
+        .overrideTypes<VaultEntry[], { merge: false }>(),
     );
     return { items: await this.withNames(auth, rows), ...pagination };
   }
 
   async withNames(auth: AuthContext, entries: VaultEntry[]) {
     const ids = new Set(entries.map((entry) => entry.company_id));
-    const equipmentIds = new Set(
-      entries.flatMap((entry) =>
-        entry.equipment_id ? [entry.equipment_id] : [],
-      ),
-    );
-    const [companies, equipments] = await Promise.all([
-      this.namedCompanies(auth.tenantId, ids),
-      this.namedEquipments(auth.tenantId, equipmentIds),
-    ]);
-    return entries.map((entry) => ({
-      ...entry,
-      company_name: companies.get(entry.company_id) ?? null,
-      equipment_name: entry.equipment_id
-        ? (equipments.get(entry.equipment_id) ?? null)
-        : null,
-    }));
+    const companies = await this.namedCompanies(auth.tenantId, ids);
+    return entries.map(({ equipment_links, ...entry }) => {
+      const primary = equipment_links?.find(
+        (link) => link.equipment_id === entry.equipment_id,
+      );
+      const equipments = (equipment_links ?? [])
+        .filter((link) => link.equipment_id !== entry.equipment_id)
+        .map(({ equipment_id, equipment }) => ({
+          id: equipment_id,
+          name: equipment?.name ?? null,
+        }))
+        .sort((first, second) => first.id.localeCompare(second.id));
+      if (entry.equipment_id) {
+        equipments.unshift({
+          id: entry.equipment_id,
+          name: primary?.equipment?.name ?? null,
+        });
+      }
+      return {
+        ...entry,
+        company_name: companies.get(entry.company_id) ?? null,
+        equipment_name: primary?.equipment?.name ?? null,
+        equipments,
+      };
+    });
   }
 
   private async namedCompanies(tenant: string, ids: Set<string>) {
     if (!ids.size) return new Map<string, string>();
     const { data, error } = await this.db
       .from('companies')
-      .select('id,name')
-      .eq('tenant_id', tenant)
-      .in('id', [...ids]);
-    enforceDatabaseResult(error);
-    return new Map(data?.map(({ id, name }) => [id, name]));
-  }
-
-  private async namedEquipments(tenant: string, ids: Set<string>) {
-    if (!ids.size) return new Map<string, string>();
-    const { data, error } = await this.db
-      .from('equipments')
       .select('id,name')
       .eq('tenant_id', tenant)
       .in('id', [...ids]);
@@ -419,7 +448,9 @@ export class VaultStore {
         ticket_id: ticketsAllowed ? event.ticket_id : null,
         changed_fields: equipmentAllowed
           ? event.changed_fields
-          : event.changed_fields.filter((field) => field !== 'equipment_id'),
+          : event.changed_fields.filter(
+              (field) => field !== 'equipment_id' && field !== 'equipment_ids',
+            ),
       })),
       ...pagination,
     };
