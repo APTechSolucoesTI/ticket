@@ -71,6 +71,9 @@ begin
   );
 end $$;
 
+alter function apticket_security_private.vault_prepare_custom_fields(jsonb,jsonb,jsonb,jsonb) owner to postgres;
+alter function apticket_security_private.vault_effective_expiry(date,jsonb) owner to postgres;
+alter function apticket_security_private.vault_valid_attributes(jsonb) owner to postgres;
 revoke all on function apticket_security_private.vault_prepare_custom_fields(jsonb,jsonb,jsonb,jsonb),
   apticket_security_private.vault_effective_expiry(date,jsonb),
   apticket_security_private.vault_valid_attributes(jsonb) from public, anon, authenticated, service_role;
