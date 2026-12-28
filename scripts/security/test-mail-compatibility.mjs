@@ -77,6 +77,16 @@ try {
   assert.match(portal.text, /123456/);
   assert.match(portal.html, /<b>123456<\/b>/);
 
+  const htmlOnly = await simpleParser([
+    "From: Customer <customer@example.test>",
+    "Subject: HTML-only inbound fixture",
+    "Content-Type: text/html; charset=UTF-8",
+    "",
+    "<p>Ticket <strong>42</strong></p><p>Dados do cliente</p>",
+  ].join("\r\n"));
+  assert.equal(htmlOnly.from.value[0].address, "customer@example.test");
+  assert.match(htmlOnly.text, /Ticket 42\s+Dados do cliente/);
+
   const sender = new EmailSenderService({ get: () => "fixture.test" });
   const fixturePdf = Buffer.from("%PDF-fixture-only");
   const result = await sender.sendTenantEmail({ host: "127.0.0.1", port, secure: false,
