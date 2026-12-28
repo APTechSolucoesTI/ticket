@@ -750,7 +750,7 @@ function ContractDialog({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("equipments")
-        .select("id, name, type, brand, model, serial_number")
+        .select("id, name, type, brand, model, serial_number, status")
         .eq("company_id", form.company_id)
         .order("name");
       if (error) throw error;
@@ -786,6 +786,17 @@ function ContractDialog({
       : form.billing_model === "per_service"
         ? servicesTotal(form.service_items)
         : form.monthly_value;
+  const linkedEquipmentCount =
+    form.billing_model !== "per_equipment"
+      ? undefined
+      : !form.company_id
+        ? 0
+        : !companyEquipments || (editing && existingLinks === undefined)
+          ? null
+          : companyEquipments.filter(
+              (equipment) =>
+                equipment.status === "active" && selectedEquipIds.includes(equipment.id),
+            ).length;
 
   const [categoryAllocations, setCategoryAllocations] = useState<ContractAllocation[]>([]);
   const [centerAllocations, setCenterAllocations] = useState<ContractAllocation[]>([]);
@@ -1725,6 +1736,7 @@ function ContractDialog({
                   <ContractNfseFields
                     key={editing?.id ?? "new"}
                     value={form.nfse}
+                    linkedEquipmentCount={linkedEquipmentCount}
                     operator={selectedOperator?.legal_name}
                     operatorRegime={
                       selectedOperator?.nfse_simples_nacional

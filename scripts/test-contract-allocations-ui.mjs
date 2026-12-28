@@ -31,6 +31,10 @@ try {
       if (url.includes("/rest/v1/rpc/get_supplier_contract_options")) return route.fulfill({ json: { companies: [{ id: operator, legal_name: "APTech", trade_name: "APTech", nfse_simples_nacional: "3", nfse_approximate_tax_percentage: 10.4 }], suppliers: [{ id: supplier, legal_name: "Fornecedor teste", trade_name: null, is_active: true }], categories, cost_centers: centers } });
       if (url.includes("/rest/v1/operating_companies")) return route.fulfill({ json: [{ id: operator, legal_name: "APTech", trade_name: "APTech", nfse_simples_nacional: "3", nfse_approximate_tax_percentage: 10.4 }] });
       if (url.includes("/rest/v1/companies")) return route.fulfill({ json: [{ id: customer, name: "Cliente teste" }] });
+      if (url.includes("/rest/v1/equipments?")) return route.fulfill({ json: [
+        { id: "ca900000-0000-4000-8000-000000000001", name: "Servidor ativo", status: "active" },
+        { id: "ca900000-0000-4000-8000-000000000002", name: "Servidor inativo", status: "inactive" },
+      ] });
       if (url.includes("/rest/v1/suppliers")) return route.fulfill({ json: [{ id: supplier, legal_name: "Fornecedor teste", is_active: true }] });
       if (url.includes("/rest/v1/financial_categories")) return route.fulfill({ json: categories });
       if (url.includes("/rest/v1/financial_cost_centers")) return route.fulfill({ json: centers });
@@ -137,6 +141,25 @@ try {
       assert.equal(await national.innerText(), "A definir");
       assert.equal(await nbs.innerText(), "A definir");
       assert.equal(await cst.innerText(), "A definir");
+      const insertQuantity = fiscal.getByRole("button", { name: "Inserir Qtde Vinculada", exact: true });
+      assert.equal(await insertQuantity.count(), 0);
+      await cadastroTab.click();
+      const model = dialog.getByText("Modelo de cobrança *", { exact: true }).locator("..").getByRole("combobox");
+      await choose(model, "Por equipamento vinculado");
+      await dialog.getByRole("checkbox", { name: /^Servidor ativo/ }).check();
+      await dialog.getByRole("checkbox", { name: /^Servidor inativo/ }).check();
+      await fiscalTab.click();
+      const description = fiscal.getByLabel("Descrição do serviço/fornecimento");
+      await description.fill("Equipamentos: ");
+      await insertQuantity.click();
+      assert.equal(await description.inputValue(), "Equipamentos: {QTDE_VINCULADA}");
+      await fiscal.getByText("Simular descrição da medição", { exact: true }).click();
+      await fiscal.getByText("Equipamentos: 1", { exact: true }).waitFor();
+      await description.fill("");
+      await cadastroTab.click();
+      await choose(model, "Pacote de horas");
+      await fiscalTab.click();
+      assert.equal(await insertQuantity.count(), 0);
       await cadastroTab.click();
       await save.click();
       await expectFiscalError(placeOfService, "Selecione o município da prestação.");

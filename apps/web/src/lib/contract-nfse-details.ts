@@ -86,10 +86,13 @@ export function fiscalParametersForBilling(billingType: string, form: FiscalPara
 }
 
 export const descriptionVariables = {
-  COMPETENCIA: "Competência",
-  VENCIMENTO: "Vencimento",
-  VALOR_MEDICAO: "Valor da medição",
+  COMPETENCIA: "competência",
+  VENCIMENTO: "vencimento",
+  VALOR_MEDICAO: "valor da medição",
+  QTDE_VINCULADA: "Qtde Vinculada",
 } as const;
+
+export const linkedEquipmentQuantityToken = "{QTDE_VINCULADA}";
 
 type DescriptionVariable = keyof typeof descriptionVariables;
 
@@ -98,9 +101,7 @@ export function renderNfseDescription(
   values: Partial<Record<DescriptionVariable, string>>,
 ): string {
   return template.replace(
-    /\{(COMPETENCIA|VENCIMENTO|VALOR_MEDICAO)\}/g,
-    (token, name: DescriptionVariable) => {
-      return values[name] || token;
-    },
+    /\{(COMPETENCIA|VENCIMENTO|VALOR_MEDICAO|QTDE_VINCULADA)\}/g,
+    (token: string, name: DescriptionVariable) => values[name] ?? token,
   );
 }

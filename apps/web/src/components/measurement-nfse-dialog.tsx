@@ -21,7 +21,7 @@ import {
   getMissingContractNfseFields,
   SERVICE_INVOICE_BILLING_TYPE,
 } from "@/lib/contract-nfse";
-import { renderNfseDescription } from "@/lib/contract-nfse-details";
+import { linkedEquipmentQuantityToken, renderNfseDescription } from "@/lib/contract-nfse-details";
 
 const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -29,7 +29,7 @@ type Props = {
   contractId: string;
   measurement: Pick<
     Tables<"medicoes_contrato">,
-    "id" | "competencia" | "data_vencimento" | "valor_total"
+    "id" | "competencia" | "data_vencimento" | "valor_total" | "modelo_cobranca"
   >;
   onClose: () => void;
   canEmit: boolean;
@@ -115,16 +115,38 @@ export function MeasurementNfseDialog({ contractId, measurement, onClose, canEmi
   const [year, month] = measurement.competencia.split("-");
   const competence = [month, year].join("/");
   const amount = currency.format(Number(measurement.valor_total));
+  const usesLinkedQuantity =
+    canEmit &&
+    !authorizedKey &&
+    measurement.modelo_cobranca === "per_equipment" &&
+    form.nfse_service_description.includes(linkedEquipmentQuantityToken);
+  const linkedQuantity = useQuery({
+    queryKey: ["measurement-nfse", measurement.id, "linked-equipment-count"],
+    enabled: usesLinkedQuantity,
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("medicao_itens")
+        .select("id", { count: "exact", head: true })
+        .eq("medicao_id", measurement.id)
+        .eq("tipo_item", "equipamento");
+      if (error || count === null) {
+        throw new Error("Não foi possível consultar a quantidade vinculada.");
+      }
+      return count;
+    },
+  });
   const description = renderNfseDescription(form.nfse_service_description, {
     COMPETENCIA: competence,
     VENCIMENTO: measurement.data_vencimento.split("-").reverse().join("/"),
     VALOR_MEDICAO: amount,
+    QTDE_VINCULADA: usesLinkedQuantity ? linkedQuantity.data?.toString() : "",
   });
   const showForm =
     canEmit &&
     issuance.isSuccess &&
     !authorizedKey &&
     row?.billing_type === SERVICE_INVOICE_BILLING_TYPE &&
+    (!usesLinkedQuantity || linkedQuantity.isSuccess) &&
     errors.length === 0;
 
   return (
@@ -248,6 +270,17 @@ export function MeasurementNfseDialog({ contractId, measurement, onClose, canEmi
                   <li key={error}>{error}</li>
                 ))}
               </ul>
+            </div>
+          ) : usesLinkedQuantity && linkedQuantity.isPending ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Consultando os equipamentos da medição…
+            </p>
+          ) : usesLinkedQuantity && linkedQuantity.isError ? (
+            <div className="space-y-2 text-sm">
+              <p role="alert">Não foi possível consultar os equipamentos da medição.</p>
+              <Button type="button" variant="outline" onClick={() => void linkedQuantity.refetch()}>
+                Tentar novamente
+              </Button>
             </div>
           ) : (
             <dl className="grid gap-3 rounded-md border p-3 text-sm sm:grid-cols-2">

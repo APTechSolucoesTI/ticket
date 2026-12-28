@@ -71,6 +71,7 @@ type Props = {
   operatorRegime: string | undefined;
   operatorPercentage: number | null;
   customer: string | undefined;
+  linkedEquipmentCount?: number | null;
   disabled: boolean;
   validationAttempt: number;
 };
@@ -86,6 +87,7 @@ export function ContractNfseFields({
   operatorRegime,
   operatorPercentage,
   customer,
+  linkedEquipmentCount,
   disabled,
   validationAttempt,
 }: Props) {
@@ -413,6 +415,7 @@ export function ContractNfseFields({
         </fieldset>
         <ContractNfseDescription
           value={value.nfse_service_description}
+          linkedEquipmentCount={linkedEquipmentCount}
           onChange={(description) => onChange({ nfse_service_description: description })}
           disabled={disabled}
           error={errorFor("nfse_service_description")}

@@ -11,11 +11,13 @@ export function ContractNfseDescription({
   onChange,
   disabled,
   error,
+  linkedEquipmentCount,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
   error?: string;
+  linkedEquipmentCount?: number | null;
 }) {
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -32,6 +34,7 @@ export function ContractNfseDescription({
       amount.trim() && Number.isFinite(valueNumber)
         ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(valueNumber)
         : undefined,
+    QTDE_VINCULADA: linkedEquipmentCount === undefined ? "" : linkedEquipmentCount?.toString(),
   });
 
   function insert(name: string) {
@@ -74,18 +77,20 @@ export function ContractNfseDescription({
       </div>
       {!disabled && (
         <div className="flex flex-wrap gap-2" aria-label="Inserir variável">
-          {Object.entries(descriptionVariables).map(([name, label]) => (
-            <Button
-              key={name}
-              variant="outline"
-              size="sm"
-              type="button"
-              className="min-h-11 sm:min-h-8"
-              onClick={() => insert(name)}
-            >
-              Inserir {label.toLocaleLowerCase("pt-BR")}
-            </Button>
-          ))}
+          {Object.entries(descriptionVariables)
+            .filter(([name]) => name !== "QTDE_VINCULADA" || linkedEquipmentCount !== undefined)
+            .map(([name, label]) => (
+              <Button
+                key={name}
+                variant="outline"
+                size="sm"
+                type="button"
+                className="min-h-11 sm:min-h-8"
+                onClick={() => insert(name)}
+              >
+                Inserir {label}
+              </Button>
+            ))}
         </div>
       )}
       <details className="space-y-3">
