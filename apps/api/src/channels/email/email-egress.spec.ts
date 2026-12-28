@@ -8,6 +8,8 @@ import type { EmailSchedulerService } from './email-scheduler.service';
 import type { EmailChannelService } from './email-channel.service';
 
 jest.mock('imapflow', () => ({ ImapFlow: jest.fn() }));
+// These tests cover the IMAP connection. The real MIME parser runs in test-mail-compatibility.mjs.
+jest.mock('mailparser', () => ({ simpleParser: jest.fn() }));
 jest.mock('@apticket/outbound-network', () => ({
   publicMailEndpoint: jest.fn(),
 }));
