@@ -279,6 +279,7 @@ export class MeasurementNfseController {
       .replace(/[^0-9A-Z]/g, '');
     const amount = Number(measurement.valor_total).toFixed(2);
     const [year, month] = measurement.competencia.split('-');
+    const description = contract.nfse_service_description ?? '';
     const replacements: Record<string, string> = {
       COMPETENCIA: month + '/' + year,
       VENCIMENTO: measurement.data_vencimento.split('-').reverse().join('/'),
@@ -286,7 +287,25 @@ export class MeasurementNfseController {
         style: 'currency',
         currency: 'BRL',
       }).format(Number(amount)),
+      QTDE_VINCULADA: '',
     };
+    if (
+      measurement.modelo_cobranca === 'per_equipment' &&
+      description.includes('{QTDE_VINCULADA}')
+    ) {
+      const { count, error } = await client
+        .from('medicao_itens')
+        .select('id', { count: 'exact', head: true })
+        .eq('tenant_id', auth.tenantId)
+        .eq('medicao_id', measurement.id)
+        .eq('tipo_item', 'equipamento');
+      if (error || count === null) {
+        throw new ServiceUnavailableException(
+          'Não foi possível consultar a quantidade de equipamentos da medição.',
+        );
+      }
+      replacements.QTDE_VINCULADA = String(count);
+    }
     let signedXml: string;
     let dpsId: string;
     let credentials: ReturnType<typeof openDpsSigningCredentials>;
@@ -310,8 +329,8 @@ export class MeasurementNfseController {
           ? undefined
           : contract.nfse_municipal_tax_code || undefined,
         nbs: contract.nfse_nbs_code || undefined,
-        description: (contract.nfse_service_description ?? '').replace(
-          /\{(COMPETENCIA|VENCIMENTO|VALOR_MEDICAO)\}/g,
+        description: description.replace(
+          /\{(COMPETENCIA|VENCIMENTO|VALOR_MEDICAO|QTDE_VINCULADA)\}/g,
           (_, name: string) => replacements[name],
         ),
         amount,

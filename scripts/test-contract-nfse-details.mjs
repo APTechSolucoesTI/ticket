@@ -37,3 +37,11 @@ test("renders fiscal descriptions with amounts and dates without changing static
   assert.equal(renderNfseDescription("Texto cadastrado", {}), "Texto cadastrado");
   assert.equal(renderNfseDescription("{COMPETENCIA}", {}), "{COMPETENCIA}");
 });
+
+test("renders the linked equipment quantity in every occurrence of the variable", () => {
+  const template = "Equipamentos: {QTDE_VINCULADA} ({QTDE_VINCULADA})";
+  assert.equal(renderNfseDescription(template, { QTDE_VINCULADA: "3" }), "Equipamentos: 3 (3)");
+  assert.equal(renderNfseDescription("{QTDE_VINCULADA}", { QTDE_VINCULADA: "0" }), "0");
+  assert.equal(renderNfseDescription("{QTDE_VINCULADA}", { QTDE_VINCULADA: "" }), "");
+  assert.equal(renderNfseDescription("{QTDE_VINCULADA}", {}), "{QTDE_VINCULADA}");
+});
