@@ -388,10 +388,14 @@ select lives_ok($$select apticket.vault_apply(
   '{"custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2027.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCA.Yw"}}', null, null
 )$$, 'system key rotation can reencrypt each custom value');
 select lives_ok($$select pg_temp.apply_typed_vault('transfer', 3, '{
-  "company_id":"db300000-0000-4000-8000-000000000004","equipment_id":null,
+  "company_id":"db300000-0000-4000-8000-000000000004","equipment_id":"db400000-0000-4000-8000-000000000006",
   "login_ciphertext":null,"secret_ciphertext":null,"notes_ciphertext":null,
   "custom_ciphertexts":{"db600000-0000-4000-8000-000000000001":"v1.k2027.DDDDDDDDDDDDDDDD.DDDDDDDDDDDDDDDDDDDDDA.ZA"}
-}')$$, 'transfer replaces the custom envelope while changing the company scope');
+}')$$, 'transfer replaces the custom envelope and can link a destination device');
+select is((select equipment_id from apticket.vault_entry_equipments
+  where entry_id = 'db500000-0000-4000-8000-000000000004'),
+  'db400000-0000-4000-8000-000000000006'::uuid,
+  'a typed credential retains the destination link for the cross-tenant matrix');
 select is((select custom_fields from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000004'),
   (select custom_fields from typed_rotation_snapshot),
   'system key rotation and transfer preserve field metadata including the last value rotation');
