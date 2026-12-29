@@ -98,6 +98,17 @@ describe('bounded content validation and ClamD protocol', () => {
       ),
     ).resolves.toBe('text/plain');
   });
+  it('scans text configuration files explicitly supported by the vault', async () => {
+    const profile = Buffer.from('client\nremote vpn.example.test 1194\n');
+    await expect(
+      service.validate('ticket-attachments', profile, 'profile.ovpn'),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(connections).toBe(0);
+    await expect(
+      service.validateVaultAttachment(profile, 'profile.ovpn'),
+    ).resolves.toBe('text/plain');
+    expect(received).toEqual([profile]);
+  });
   it.each([
     [opus, 'voice.ogg', 'audio/ogg; codecs=opus', 'audio/ogg'],
     [opus, 'voice.opus', 'audio/opus', 'audio/ogg'],

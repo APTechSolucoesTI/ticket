@@ -6,7 +6,7 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import type { AuthContext } from '../auth/supabase-auth.guard';
 import { RedisService } from '../queue/redis.service';
-import type { ReadInput } from './vault-inputs';
+import type { AttachmentReadInput } from './vault-inputs';
 
 const expiresIn = 5 * 60;
 
@@ -63,7 +63,7 @@ export class VaultViewSessions {
     auth: AuthContext,
     authorization: string,
     entryId: string,
-    input: ReadInput,
+    input: AttachmentReadInput,
   ) {
     const saved = await this.redis.client
       .get(sessionKey(auth, authorization, entryId, input.viewToken))

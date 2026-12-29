@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -9,9 +10,16 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
+  UploadedFiles,
+  UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import type { AuthenticatedRequest } from '../auth/supabase-auth.guard';
+import { UploadCapacityGuard } from '../files/files.controller';
 import {
+  attachmentReadInput,
   auditInput,
   closeInput,
   createInput,
@@ -24,9 +32,32 @@ import {
   parseVault,
   readInput,
   transferInput,
+  vaultAttachmentLimit,
+  vaultAttachmentMaxBytes,
   writeInput,
 } from './vault-inputs';
 import { VaultService } from './vault.service';
+
+const vaultFiles = FilesInterceptor('files', vaultAttachmentLimit, {
+  limits: {
+    fileSize: vaultAttachmentMaxBytes + 1,
+    files: vaultAttachmentLimit,
+    fields: 1,
+    fieldSize: 128 * 1024,
+    parts: vaultAttachmentLimit + 2,
+  },
+});
+
+function multipartPayload(body: { payload?: unknown } | undefined): unknown {
+  if (typeof body?.payload === 'string') {
+    try {
+      return JSON.parse(body.payload) as unknown;
+    } catch {
+      // Return a generic message without any part of the user's draft.
+    }
+  }
+  throw new BadRequestException('Dados inválidos para anexar arquivos.');
+}
 
 @Controller('vault')
 export class VaultController {
@@ -82,6 +113,21 @@ export class VaultController {
     return this.vault.create(request.auth, parseVault(createInput, body));
   }
 
+  @Post('entries/with-attachments')
+  @UseGuards(UploadCapacityGuard)
+  @UseInterceptors(vaultFiles)
+  createWithAttachments(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { payload?: unknown },
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.vault.create(
+      request.auth,
+      parseVault(createInput, multipartPayload(body)),
+      files,
+    );
+  }
+
   @Patch('entries/:id')
   @HttpCode(204)
   edit(
@@ -94,6 +140,46 @@ export class VaultController {
       parseVault(identifier, id),
       parseVault(editInput, body),
     );
+  }
+
+  @Patch('entries/:id/with-attachments')
+  @HttpCode(204)
+  @UseGuards(UploadCapacityGuard)
+  @UseInterceptors(vaultFiles)
+  editWithAttachments(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: { payload?: unknown },
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    return this.vault.edit(
+      request.auth,
+      parseVault(identifier, id),
+      parseVault(editInput, multipartPayload(body)),
+      files,
+    );
+  }
+
+  @Post('entries/:id/attachments/:attachmentId/download')
+  @HttpCode(200)
+  async downloadAttachment(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+    @Body() body: unknown,
+  ) {
+    const file = await this.vault.downloadAttachment(
+      request.auth,
+      parseVault(identifier, id),
+      parseVault(identifier, attachmentId),
+      parseVault(attachmentReadInput, body),
+      request.headers.authorization ?? '',
+    );
+    return new StreamableFile(file, {
+      type: 'application/octet-stream',
+      disposition: 'attachment',
+      length: file.length,
+    });
   }
 
   @Delete('entries/:id')

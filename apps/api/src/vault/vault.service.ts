@@ -5,15 +5,20 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AuthContext } from '../auth/supabase-auth.guard';
+import { FileSecurityService } from '../files/file-security.service';
 import {
   VaultCryptography,
+  vaultAttachmentContext,
   type VaultField,
   type VaultFieldRef,
 } from './vault-cryptography';
 import type {
+  AttachmentChanges,
+  AttachmentReadInput,
   AuditInput,
   CreateInput,
   CustomFieldInput,
@@ -25,6 +30,10 @@ import type {
   TransferInput,
   VaultScope,
   WriteInput,
+} from './vault-inputs';
+import {
+  vaultAttachmentMaxBytes,
+  vaultAttachmentsTotalBytes,
 } from './vault-inputs';
 import { VaultReauthentication } from './vault-reauthentication';
 import { VaultViewSessions } from './vault-view-sessions';
@@ -115,6 +124,7 @@ export class VaultService {
     private readonly cryptography: VaultCryptography,
     private readonly reauth: VaultReauthentication,
     private readonly viewSessions: VaultViewSessions,
+    private readonly fileSecurity: FileSecurityService,
   ) {}
 
   private async authorized<T>(
@@ -229,6 +239,59 @@ export class VaultService {
     };
   }
 
+  private async encryptedAttachments(
+    auth: AuthContext,
+    entryId: string,
+    changes: AttachmentChanges | undefined,
+    files: Express.Multer.File[],
+  ): Promise<VaultPayload> {
+    if (files.length !== (changes?.add.length ?? 0)) {
+      throw new BadRequestException(
+        'Informe a descrição de cada arquivo anexado.',
+      );
+    }
+    if (!changes) return {};
+    if (
+      files.some(
+        ({ buffer }) =>
+          !buffer.length || buffer.length > vaultAttachmentMaxBytes,
+      ) ||
+      files.reduce((total, { buffer }) => total + buffer.length, 0) >
+        vaultAttachmentsTotalBytes
+    ) {
+      throw new BadRequestException(
+        'Use arquivos de até 2 MB e no máximo 5 MB por credencial.',
+      );
+    }
+    const add: {
+      id: string;
+      filename: string;
+      description: string;
+      size_bytes: number;
+      ciphertext: string;
+    }[] = [];
+    for (const [
+      index,
+      { id, filename, description },
+    ] of changes.add.entries()) {
+      const { buffer } = files[index];
+      await this.fileSecurity.validateVaultAttachment(buffer, filename);
+      add.push({
+        id,
+        filename,
+        description,
+        size_bytes: buffer.length,
+        ciphertext: this.cryptography.encryptBytes(
+          buffer,
+          vaultAttachmentContext(auth.tenantId, entryId, id),
+        ),
+      });
+    }
+    return {
+      attachments: { add, update: changes.update, remove: changes.remove },
+    };
+  }
+
   list(auth: AuthContext, input: EntryListInput) {
     return this.authorized(auth, 'list', () => this.store.list(auth, input));
   }
@@ -243,6 +306,10 @@ export class VaultService {
         input.version,
       );
       await this.reauth.confirm(auth, input.currentPassword);
+      const [[result], attachments] = await Promise.all([
+        this.store.withNames(auth, [entry]),
+        this.store.listAttachments(auth, entry),
+      ]);
       await this.store.apply(
         auth,
         'detail',
@@ -251,7 +318,6 @@ export class VaultService {
         {},
         input.ticketId,
       );
-      const [result] = await this.store.withNames(auth, [entry]);
       const view = await this.viewSessions.create(
         auth,
         authorization,
@@ -259,7 +325,10 @@ export class VaultService {
         entry.version,
         input.ticketId,
       );
-      return { entry: result, ...view };
+      return {
+        entry: attachments.length ? { ...result, attachments } : result,
+        ...view,
+      };
     });
   }
 
@@ -282,7 +351,11 @@ export class VaultService {
     return this.authorized(auth, 'audit', () => this.store.audit(auth, input));
   }
 
-  create(auth: AuthContext, input: CreateInput) {
+  create(
+    auth: AuthContext,
+    input: CreateInput,
+    files: Express.Multer.File[] = [],
+  ) {
     return this.authorized(auth, 'create', async (refs) => {
       const { companyId, ticketId, equipmentId } = input;
       await this.store.resolveScope(auth, {
@@ -305,6 +378,12 @@ export class VaultService {
           ...this.encryptedChanges(auth, companyId, id, input),
           ...(input.customFields &&
             this.customChanges(auth, companyId, id, input.customFields, {})),
+          ...(await this.encryptedAttachments(
+            auth,
+            id,
+            input.attachments,
+            files,
+          )),
           company_id: companyId,
         },
         ticketId,
@@ -313,7 +392,12 @@ export class VaultService {
     });
   }
 
-  edit(auth: AuthContext, id: string, input: EditInput) {
+  edit(
+    auth: AuthContext,
+    id: string,
+    input: EditInput,
+    files: Express.Multer.File[] = [],
+  ) {
     return this.authorized(auth, 'edit', async (refs) => {
       const entry = await this.scopedEntry(
         auth,
@@ -338,6 +422,7 @@ export class VaultService {
               has_value && !draftFields.some((field) => field.id === fieldId),
           ));
       if (
+        input.attachments ||
         customValuesChanged ||
         protectedFields.some((field) => input[field] !== undefined)
       ) {
@@ -361,9 +446,15 @@ export class VaultService {
           );
         }
       }
-      const patch = {
+      const patch: VaultPayload = {
         ...metadata(input),
         ...this.encryptedChanges(auth, entry.company_id, id, input),
+        ...(await this.encryptedAttachments(
+          auth,
+          id,
+          input.attachments,
+          files,
+        )),
       };
       if (draftFields) {
         if (customValuesChanged) {
@@ -397,6 +488,49 @@ export class VaultService {
           input.ticketId,
         );
       }
+    });
+  }
+
+  downloadAttachment(
+    auth: AuthContext,
+    id: string,
+    attachmentId: string,
+    input: AttachmentReadInput,
+    authorization: string,
+  ) {
+    return this.authorized(auth, 'reveal', async (refs) => {
+      const entry = await this.scopedEntry(
+        auth,
+        id,
+        input,
+        refs,
+        input.version,
+      );
+      await this.viewSessions.assertActive(auth, authorization, id, input);
+      const attachment = await this.store.getAttachment(
+        auth,
+        entry,
+        attachmentId,
+      );
+      const bytes = this.cryptography.decryptBytes(
+        attachment.ciphertext,
+        vaultAttachmentContext(auth.tenantId, id, attachmentId),
+      );
+      if (bytes.length !== attachment.size_bytes) {
+        throw new ServiceUnavailableException(
+          'Conteúdo protegido indisponível.',
+        );
+      }
+      await this.store.apply(
+        auth,
+        'reveal',
+        id,
+        input.version,
+        { attachment_id: attachmentId },
+        input.ticketId,
+      );
+      await this.viewSessions.assertActive(auth, authorization, id, input);
+      return bytes;
     });
   }
 

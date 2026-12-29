@@ -52,6 +52,44 @@ function validEquipmentLinks({
   );
 }
 const viewToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const vaultAttachmentLimit = 5;
+export const vaultAttachmentMaxBytes = 2 * 1024 * 1024;
+export const vaultAttachmentsTotalBytes = 5 * 1024 * 1024;
+const attachmentDescription = z.strictObject({
+  id: identifier,
+  description: text(200),
+});
+const attachmentUpload = attachmentDescription.extend({
+  filename: text(200).refine(
+    (name) =>
+      name !== '.' &&
+      name !== '..' &&
+      [...name].every(
+        (character) =>
+          character !== '/' &&
+          character !== '\\' &&
+          character.charCodeAt(0) >= 32 &&
+          character.charCodeAt(0) !== 127,
+      ),
+  ),
+});
+const attachmentChanges = z
+  .strictObject({
+    add: z.array(attachmentUpload).max(vaultAttachmentLimit).default([]),
+    update: z
+      .array(attachmentDescription)
+      .max(vaultAttachmentLimit)
+      .default([]),
+    remove: z.array(identifier).max(vaultAttachmentLimit).default([]),
+  })
+  .refine(({ add, update, remove }) => {
+    const ids = [
+      ...add.map(({ id }) => id),
+      ...update.map(({ id }) => id),
+      ...remove,
+    ];
+    return ids.length > 0 && new Set(ids).size === ids.length;
+  });
 const port = z.number().int().min(1).max(65535);
 const endpoint = z
   .strictObject({
@@ -122,6 +160,7 @@ const editable = {
   login: protectedText(2048),
   secret: protectedText(2048),
   notes: protectedText(12000),
+  attachments: attachmentChanges.optional(),
 };
 
 export const createInput = z
@@ -141,6 +180,11 @@ export const createInput = z
   )
   .refine(
     (value) => (value.credentialType === 'custom') === Boolean(value.typeLabel),
+  )
+  .refine(
+    ({ attachments }) =>
+      !attachments ||
+      (!attachments.update.length && !attachments.remove.length),
   )
   .refine(validEquipmentLinks);
 
@@ -171,6 +215,7 @@ export const openInput = z.strictObject({
   currentPassword,
 });
 export const closeInput = z.strictObject({ viewToken });
+export const attachmentReadInput = z.strictObject({ ...versioned, viewToken });
 export const readInput = z.strictObject({
   ...versioned,
   viewToken,
@@ -240,4 +285,6 @@ export type EditInput = z.output<typeof editInput>;
 export type TransferInput = z.output<typeof transferInput>;
 export type OpenInput = z.output<typeof openInput>;
 export type ReadInput = z.output<typeof readInput>;
+export type AttachmentChanges = z.output<typeof attachmentChanges>;
+export type AttachmentReadInput = z.output<typeof attachmentReadInput>;
 export type WriteInput = z.output<typeof writeInput>;

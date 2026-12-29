@@ -4,6 +4,7 @@ import type { Env } from '../config/env.validation';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
   VaultCryptography,
+  vaultAttachmentContext,
   type VaultCipherContext,
 } from './vault-cryptography';
 
@@ -23,6 +24,7 @@ export function prepareVaultRotation(
   const counts = new Map<string, number>();
   const patch: Partial<Record<CipherColumn, string>> & {
     custom_ciphertexts?: Record<string, string>;
+    attachment_ciphertexts?: Record<string, string>;
   } = {};
   function rotated(envelope: string, field: VaultCipherContext['field']) {
     // Authentication also verifies the envelope format and the key ID.
@@ -53,6 +55,23 @@ export function prepareVaultRotation(
   return { counts, patch };
 }
 
+export function prepareVaultAttachmentRotation(
+  cryptography: VaultCryptography,
+  tenantId: string,
+  entryId: string,
+  attachment: { id: string; ciphertext: string },
+  apply: boolean,
+) {
+  const context = vaultAttachmentContext(tenantId, entryId, attachment.id);
+  const value = cryptography.decryptBytes(attachment.ciphertext, context);
+  const [, keyId] = attachment.ciphertext.split('.', 3);
+  const replacement =
+    apply && keyId !== cryptography.activeKeyId
+      ? cryptography.encryptBytes(value, context)
+      : undefined;
+  return { keyId, replacement };
+}
+
 async function rotateVault(
   { client }: SupabaseService,
   cryptography: VaultCryptography,
@@ -68,7 +87,7 @@ async function rotateVault(
     let query = client
       .from('vault_entries')
       .select(
-        'id,tenant_id,company_id,version,login_ciphertext,secret_ciphertext,notes_ciphertext,custom_ciphertexts',
+        'id,tenant_id,company_id,version,login_ciphertext,secret_ciphertext,notes_ciphertext,custom_ciphertexts,attachments:vault_entry_attachments(id)',
       )
       .order('id')
       .limit(100);
@@ -90,6 +109,37 @@ async function rotateVault(
       );
       for (const [key, count] of counts)
         totals.set(key, (totals.get(key) ?? 0) + count);
+      if (entry.attachments.length) {
+        const result = await client
+          .from('vault_entry_attachments')
+          .select('id,ciphertext')
+          .eq('tenant_id', entry.tenant_id)
+          .eq('entry_id', entry.id)
+          .in(
+            'id',
+            entry.attachments.map(({ id }) => id),
+          );
+        if (result.error) throw new Error('vault_rotation_read_failed');
+        if (result.data.length !== entry.attachments.length) {
+          conflicts++;
+          lastId = entry.id;
+          continue;
+        }
+        for (const attachment of result.data) {
+          const { keyId, replacement } = prepareVaultAttachmentRotation(
+            cryptography,
+            entry.tenant_id,
+            entry.id,
+            attachment,
+            apply,
+          );
+          totals.set(keyId, (totals.get(keyId) ?? 0) + 1);
+          if (replacement) {
+            patch.attachment_ciphertexts ??= {};
+            patch.attachment_ciphertexts[attachment.id] = replacement;
+          }
+        }
+      }
       if (Object.keys(patch).length) {
         const result = await client.rpc('vault_apply', {
           _tenant_id: entry.tenant_id,

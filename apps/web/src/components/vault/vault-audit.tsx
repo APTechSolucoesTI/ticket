@@ -66,6 +66,7 @@ const fields: Record<string, string> = {
   purpose: "Finalidade",
   attributes: "Identificação do tipo",
   custom_fields: "Campos protegidos",
+  attachments: "Anexos",
 };
 
 const fieldActions: Record<VaultFieldEvent["action"], string> = {

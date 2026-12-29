@@ -5,7 +5,12 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { AuthContext } from '../auth/supabase-auth.guard';
-import { VaultCryptography } from './vault-cryptography';
+import type { FileSecurityService } from '../files/file-security.service';
+import {
+  VaultCryptography,
+  vaultAttachmentContext,
+} from './vault-cryptography';
+import { prepareVaultAttachmentRotation } from './vault-key-rotation';
 import type { VaultStore } from './vault-store';
 import { VaultService } from './vault.service';
 import type { VaultReauthentication } from './vault-reauthentication';
@@ -62,6 +67,11 @@ function fixture() {
     deny: jest.fn().mockResolvedValue(undefined),
     resolveScope: jest.fn().mockResolvedValue({ companyId: entry.company_id }),
     withNames: jest.fn().mockResolvedValue([entry]),
+    listAttachments: jest.fn().mockResolvedValue([]),
+    getAttachment: jest.fn(),
+  };
+  const files = {
+    validateVaultAttachment: jest.fn().mockResolvedValue(undefined),
   };
   const reauth = { confirm: jest.fn().mockResolvedValue(undefined) };
   const views = {
@@ -76,9 +86,91 @@ function fixture() {
     crypto,
     reauth as unknown as VaultReauthentication,
     views as unknown as VaultViewSessions,
+    files as unknown as FileSecurityService,
   );
-  return { store, reauth, views, service, crypto };
+  return { store, reauth, views, service, crypto, files };
 }
+
+describe('attachments', () => {
+  const id = 'db610000-0000-4000-8000-000000000001';
+  const bytes = Buffer.from([0, 255, 254, 65]);
+  const context = vaultAttachmentContext(auth.tenantId, entry.id, id);
+
+  it('scans the upload before storing encrypted bytes and metadata', async () => {
+    const { service, store, files, crypto } = fixture();
+    const actor = {
+      ...auth,
+      permissions: [
+        ...auth.permissions,
+        { module: 'cofre_senhas', action: 'edit' },
+      ],
+    };
+    const draft = { id, filename: 'vpn.ovpn', description: 'Perfil da VPN' };
+    const edit = {
+      version: 1,
+      currentPassword: 'conta',
+      attachments: { add: [draft], update: [], remove: [] },
+    };
+    const upload = { buffer: bytes } as Express.Multer.File;
+    files.validateVaultAttachment.mockRejectedValueOnce(
+      new BadRequestException(),
+    );
+    await expect(
+      service.edit(actor, entry.id, edit, [upload]),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(store.apply).not.toHaveBeenCalled();
+    await service.edit(actor, entry.id, edit, [upload]);
+    expect(files.validateVaultAttachment).toHaveBeenLastCalledWith(
+      bytes,
+      draft.filename,
+    );
+    const added = (
+      store.apply.mock.calls[0][4] as {
+        attachments: { add: { ciphertext: string }[] };
+      }
+    ).attachments.add[0];
+    expect(added).toMatchObject({ ...draft, size_bytes: bytes.length });
+    expect(crypto.decryptBytes(added.ciphertext, context)).toEqual(bytes);
+  });
+
+  it('requires an active view, audits disclosure, and preserves binary data during key rotation', async () => {
+    const { service, store, views, crypto } = fixture();
+    const ciphertext = crypto.encryptBytes(bytes, context);
+    store.getAttachment.mockResolvedValue({
+      ciphertext,
+      size_bytes: bytes.length,
+    });
+    const grant = { version: input.version, viewToken: input.viewToken };
+    views.assertActive.mockRejectedValueOnce(new ForbiddenException());
+    const download = () =>
+      service.downloadAttachment(auth, entry.id, id, grant, authorization);
+    await expect(download()).rejects.toBeInstanceOf(ForbiddenException);
+    expect(store.getAttachment).not.toHaveBeenCalled();
+    await expect(download()).resolves.toEqual(bytes);
+    expect(store.apply).toHaveBeenCalledWith(
+      auth,
+      'reveal',
+      entry.id,
+      1,
+      { attachment_id: id },
+      undefined,
+    );
+
+    const nextKey = new VaultCryptography(
+      'next',
+      JSON.stringify({ k: '10'.repeat(32), next: '20'.repeat(32) }),
+    );
+    const rotated = prepareVaultAttachmentRotation(
+      nextKey,
+      auth.tenantId,
+      entry.id,
+      { id, ciphertext },
+      true,
+    );
+    expect(rotated.keyId).toBe('k');
+    expect(nextKey.decryptBytes(rotated.replacement!, context)).toEqual(bytes);
+  });
+});
 
 describe('typed fields', () => {
   const fieldId = '8c2f6026-465e-427a-985b-e5bbae147108';

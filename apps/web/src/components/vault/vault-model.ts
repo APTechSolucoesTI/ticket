@@ -34,6 +34,12 @@ export const vaultFields = Object.keys(vaultFieldLabels) as VaultField[];
 export const vaultCurrentPasswordMax = 4096;
 
 export type VaultScope = { companyId?: string; equipmentId?: string; ticketId?: string };
+export type VaultAttachment = {
+  id: string;
+  filename: string;
+  description: string;
+  size_bytes: number;
+};
 export type VaultCategory = keyof typeof vaultCategories;
 export type VaultExpiry = keyof typeof vaultExpiryLabels;
 export type VaultEndpoint = { label: string | null; address: string | null; port: number | null };
@@ -52,6 +58,7 @@ export const vaultSubcategorySuggestions: Record<VaultCategory, readonly string[
 type ProtectedPresence = Record<`has_${VaultField}`, boolean>;
 
 export type VaultEntry = ProtectedPresence & {
+  attachments?: VaultAttachment[];
   id: string;
   company_id: string;
   company_name: string | null;
@@ -228,4 +235,37 @@ export function vaultErrorMessage(error: unknown, fallback: string) {
       return "A credencial mudou. Feche esta janela e abra o registro atualizado.";
   }
   return fallback;
+}
+
+export type VaultAttachmentDraft = VaultAttachment & { file?: File };
+
+export function attachmentChanges(draft: VaultAttachmentDraft[], saved: VaultAttachment[]) {
+  const add = draft.filter((item): item is VaultAttachmentDraft & { file: File } => !!item.file);
+  const update = draft
+    .filter(
+      (item) =>
+        !item.file &&
+        saved.some(
+          ({ id, description }) => id === item.id && description !== item.description.trim(),
+        ),
+    )
+    .map(({ id, description }) => ({ id, description: description.trim() }));
+  const remove = saved
+    .filter(({ id }) => !draft.some((item) => item.id === id))
+    .map(({ id }) => id);
+  return {
+    files: add.map(({ file }) => file),
+    changes:
+      add.length || update.length || remove.length
+        ? {
+            add: add.map(({ id, filename, description }) => ({
+              id,
+              filename,
+              description: description.trim(),
+            })),
+            update,
+            remove,
+          }
+        : undefined,
+  };
 }
