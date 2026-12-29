@@ -69,6 +69,9 @@ const protectedText = (max: number) =>
     .transform((value) => (value === '' ? undefined : value));
 const credentialTypes = [
   'generic',
+  'access_point_admin',
+  'printer_admin',
+  'managed_switch_admin',
   'modem_admin',
   'pppoe',
   'wifi',

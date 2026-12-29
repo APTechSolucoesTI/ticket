@@ -1,6 +1,7 @@
-import { Star, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { VaultOptionSelect, vaultButtonClass } from "./vault-controls";
+import { useId, useState } from "react";
+import { MultipleRecordsField } from "@/components/multiple-records-field";
+import { Label } from "@/components/ui/label";
+import { VaultOptionSelect } from "./vault-controls";
 import { vaultEquipmentLimit, type VaultOption } from "./vault-model";
 
 export function VaultEquipmentLinks({
@@ -22,87 +23,70 @@ export function VaultEquipmentLinks({
   canClear?: boolean;
   disabled: boolean;
 }) {
-  const [primary, ...additional] = value;
+  const id = useId();
+  const [adding, setAdding] = useState(false);
+  const items = value.length === 0 || adding ? [...value, null] : value;
+  const disabledField = disabled || !companyId;
   const limitReached = value.length >= vaultEquipmentLimit;
-  const selectScope = { companyId, ticketId, queryScope };
 
-  function makePrimary(option: VaultOption | null) {
-    if (!option) {
-      if (canClear) onChange([]);
+  function setEquipment(index: number, option: VaultOption | null) {
+    if (
+      !option ||
+      value.some((current, position) => position !== index && current.id === option.id)
+    )
       return;
+    if (index === value.length) {
+      if (limitReached) return;
+      setAdding(false);
+      onChange([...value, option]);
+    } else {
+      onChange(value.map((current, position) => (position === index ? option : current)));
     }
-    if (limitReached && !value.some(({ id }) => id === option.id)) return;
-    onChange([option, ...value.filter(({ id }) => id !== option.id)]);
   }
 
   return (
-    <div className="grid min-w-0 content-start gap-3">
-      <VaultOptionSelect
-        {...selectScope}
-        kind="equipments"
-        label="Equipamento principal"
-        value={primary ?? null}
-        onChange={makePrimary}
-        emptyLabel={companyId ? "Sem equipamento" : "Selecione o cliente primeiro"}
-        disabled={disabled || limitReached}
-        allowEmpty={canClear}
-      />
-      {primary && (
-        <>
+    <div className="min-w-0 space-y-2">
+      <Label htmlFor={id}>Equipamentos</Label>
+      <MultipleRecordsField
+        id={id}
+        label="Equipamento"
+        pluralLabel="Equipamentos"
+        emptyLabel={companyId ? "Adicionar equipamentos" : "Selecione o cliente primeiro"}
+        rows={items.map((option) => ({
+          key: option?.id ?? "new",
+          display: option?.name ?? "",
+          removable: option ? option.id !== lockedId && (canClear || value.length > 1) : adding,
+        }))}
+        disabled={disabledField}
+        addDisabled={limitReached || adding || value.length === 0}
+        onAdd={() => setAdding(true)}
+        onRemove={(index) => {
+          if (index === value.length) setAdding(false);
+          else onChange(value.filter((_, position) => position !== index));
+        }}
+        onMakePrimary={(index) => {
+          if (index > 0) {
+            onChange([value[index], ...value.filter((_, position) => position !== index)]);
+          }
+        }}
+        renderField={(index, fieldId, label) => (
           <VaultOptionSelect
-            {...selectScope}
+            id={fieldId}
+            hideLabel
             kind="equipments"
-            label="Adicionar equipamento"
-            value={null}
-            onChange={(option) => {
-              if (option && !limitReached) onChange([...value, option]);
-            }}
-            emptyLabel={limitReached ? "Limite de equipamentos atingido" : "Buscar equipamento"}
-            excludeIds={value.map(({ id }) => id)}
-            disabled={disabled || limitReached}
+            label={label}
+            value={items[index]}
+            onChange={(option) => setEquipment(index, option)}
+            companyId={companyId}
+            ticketId={ticketId}
+            queryScope={queryScope}
+            emptyLabel="Selecione o equipamento"
+            excludeIds={value.filter((_, position) => position !== index).map(({ id }) => id)}
+            disabled={disabledField || Boolean(lockedId && items[index]?.id === lockedId)}
             allowEmpty={false}
           />
-          {additional.length > 0 && (
-            <ul aria-label="Equipamentos adicionais" className="divide-y rounded-md border">
-              {additional.map((option) => (
-                <li
-                  key={option.id}
-                  className="flex flex-wrap items-center justify-between gap-2 p-2"
-                >
-                  <span className="min-w-0 break-words text-sm">{option.name}</span>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className={vaultButtonClass}
-                      aria-label={`Tornar principal ${option.name}`}
-                      disabled={disabled}
-                      onClick={() => makePrimary(option)}
-                    >
-                      <Star aria-hidden="true" />
-                      Tornar principal
-                    </Button>
-                    {option.id !== lockedId && (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="size-11 sm:size-8"
-                        aria-label={`Remover ${option.name}`}
-                        disabled={disabled}
-                        onClick={() => onChange(value.filter(({ id }) => id !== option.id))}
-                      >
-                        <X aria-hidden="true" />
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
+        )}
+      />
     </div>
   );
 }

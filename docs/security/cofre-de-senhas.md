@@ -13,17 +13,19 @@ A confirmação ao abrir uma credencial autoriza aquela visualização por até 
 
 A migração `20261228160000_vault_equipment_links.sql` preserva o equipamento existente como principal e cria os vínculos pesquisáveis. Aplique-a antes de publicar a API e o web. Os equipamentos de uma credencial devem pertencer ao mesmo cliente. A remoção do principal pelo comando de desvincular promove o próximo equipamento indicado na confirmação, se houver.
 
-Aplique `20261228170000_vault_credential_types.sql` depois da migração de vínculos e antes de atualizar a API e o web. Os registros existentes aparecem como **Geral**, com seus campos, endpoints, vínculos e permissões. Em caso de reversão da aplicação, preserve o schema e use uma versão que conheça os campos protegidos adicionais para continuar consultando essas credenciais. O rollback da migração bloqueia a remoção de tipos, metadados e histórico em uso.
+Aplique `20261228170000_vault_credential_types.sql` depois da migração de vínculos. Aplique `20261228180000_vault_equipment_credential_types.sql` antes de atualizar a API e o web para o catálogo com access points, impressoras e switches gerenciados. As credenciais gerais aparecem como **Acessos**. Tipos descontinuados permanecem disponíveis nos detalhes e na edição dos registros que já os usam. Em caso de reversão da aplicação, preserve o schema e use uma versão que conheça os campos protegidos adicionais para continuar consultando essas credenciais. Os rollbacks bloqueiam a remoção de recursos em uso.
 
 ## Organização de credenciais
 
 | Situação | Como cadastrar |
 |---|---|
-| Modem ou roteador | Use **Administração de modem ou roteador** para a conta do painel. Cadastre **Conexão PPPoE** separadamente por operadora ou link. Vincule os equipamentos atendidos e indique o principal. |
-| Wi-Fi | Cadastre uma credencial por SSID, com finalidade **Corporativa**, **Visitantes** ou **IoT**. Vincule os pontos de acesso que compartilham a senha. |
-| VPN | Use **VPN por usuário** para cada conta individual. Cadastre as chaves compartilhadas por túnel ou perfil em **Chave compartilhada de VPN**. Use **Certificado de VPN** para certificado, chave privada e senha da chave, com vencimento individual. |
-| Rede | Separe **Administração de rede**, **Conta de serviço de rede** e **Monitoramento de rede** quando seus responsáveis ou ciclos de troca forem independentes. |
-| Outros usos | Use **Geral** para o cadastro livre ou **Tipo personalizado** para nomear um tipo próprio e adicionar seus campos. |
+| Modem ou roteador | Use **Administração de Modens ou Roteadores** para a conta do painel e **Conexão PPPOe** para cadastrar o acesso por operadora ou link. |
+| Wi-Fi | Use **Administração de Mesh / Wifi** e cadastre uma credencial por SSID, com finalidade **Corporativa**, **Visitantes** ou **IoT**. Use **Administração de Acess Point** para a conta do painel do equipamento. |
+| VPN | Use **VPN por Usuário** para cada conta individual. Para uma nova chave compartilhada ou um certificado, use **Tipo Personalizado** e adicione os campos protegidos necessários. |
+| Rede | Use **Administração de Rede**, **Administração de Switch Gerenciados**, **Administração de Impressoras** ou **Monitoramento de Rede**, conforme o equipamento e a finalidade. |
+| Outros usos | Use **Acessos** para o cadastro livre ou **Tipo Personalizado** para nomear um tipo próprio e adicionar seus campos. |
+
+Use o campo **Equipamentos** para adicionar os vínculos e a estrela para definir o principal.
 
 Cada credencial aceita até 16 campos protegidos adicionais, com rótulo, formato de uma ou várias linhas e expiração própria. Campos de várias linhas aceitam certificado e chave em texto PEM ou Base64. Guarde senhas, tokens, logins e chaves nos campos protegidos. Título, finalidade, SSID, operadora, perfil e protocolo são metadados pesquisáveis.
 

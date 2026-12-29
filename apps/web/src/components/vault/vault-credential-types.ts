@@ -1,18 +1,26 @@
 import type { VaultEntry } from "./vault-model";
 
 export const vaultCredentialTypes = {
-  generic: "Geral",
-  modem_admin: "Administração de modem ou roteador",
-  pppoe: "Conexão PPPoE",
-  wifi: "Wi-Fi",
-  vpn_user: "VPN por usuário",
+  generic: "Acessos",
+  access_point_admin: "Administração de Acess Point",
+  printer_admin: "Administração de Impressoras",
+  wifi: "Administração de Mesh / Wifi",
+  modem_admin: "Administração de Modens ou Roteadores",
+  network_admin: "Administração de Rede",
+  managed_switch_admin: "Administração de Switch Gerenciados",
+  pppoe: "Conexão PPPOe",
+  network_monitoring: "Monitoramento de Rede",
+  custom: "Tipo Personalizado",
+  vpn_user: "VPN por Usuário",
+} as const;
+
+const legacyVaultCredentialTypes = {
   vpn_shared_key: "Chave compartilhada de VPN",
   vpn_certificate: "Certificado de VPN",
-  network_admin: "Administração de rede",
   network_service: "Conta de serviço de rede",
-  network_monitoring: "Monitoramento de rede",
-  custom: "Tipo personalizado",
 } as const;
+
+const credentialTypeLabels = { ...vaultCredentialTypes, ...legacyVaultCredentialTypes };
 
 export const vaultAttributeLabels = {
   operator: "Operadora",
@@ -21,7 +29,7 @@ export const vaultAttributeLabels = {
   protocol: "Protocolo",
 } as const;
 
-export type VaultCredentialType = keyof typeof vaultCredentialTypes;
+export type VaultCredentialType = keyof typeof credentialTypeLabels;
 export type VaultAttribute = keyof typeof vaultAttributeLabels;
 export type VaultAttributes = Partial<Record<VaultAttribute, string>>;
 export type VaultProtectedKind = "password" | "multiline";
@@ -60,6 +68,26 @@ type Preset = {
 };
 
 export const vaultPresets: Partial<Record<VaultCredentialType, Preset>> = {
+  access_point_admin: {
+    attributes: ["protocol"],
+    fields: [{ label: "Login administrativo" }, { label: "Senha administrativa" }],
+  },
+  printer_admin: {
+    attributes: ["protocol"],
+    fields: [
+      { label: "Login administrativo" },
+      { label: "Senha administrativa" },
+      { label: "PIN da impressora" },
+    ],
+  },
+  managed_switch_admin: {
+    attributes: ["protocol"],
+    fields: [
+      { label: "Login administrativo" },
+      { label: "Senha administrativa" },
+      { label: "Segredo de privilégio" },
+    ],
+  },
   modem_admin: {
     attributes: ["operator"],
     fields: [
@@ -132,7 +160,15 @@ export const vaultProtectedFieldLimit = 16;
 export const vaultAttributeKeys = Object.keys(vaultAttributeLabels) as VaultAttribute[];
 
 export function vaultTypeLabel(entry: VaultEntry) {
-  return entry.type_label || vaultCredentialTypes[entry.credential_type ?? "generic"];
+  return entry.type_label || credentialTypeLabels[entry.credential_type ?? "generic"];
+}
+
+export function vaultTypeOptions(savedType?: VaultCredentialType) {
+  const options: [string, string][] = Object.entries(vaultCredentialTypes);
+  if (savedType && Object.hasOwn(legacyVaultCredentialTypes, savedType)) {
+    options.push([savedType, credentialTypeLabels[savedType]]);
+  }
+  return options;
 }
 
 export function initialVaultTypeDraft(entry?: VaultEntry): VaultTypeDraft {
