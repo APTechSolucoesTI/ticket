@@ -7,6 +7,15 @@ export const vaultHttp: RequestHandler = (request, response, next) => {
   // Conditional requests must never turn a fresh disclosure into a cache hit.
   delete request.headers['if-none-match'];
   delete request.headers['if-modified-since'];
+  const multipartUpload =
+    (request.method === 'POST' &&
+      /^\/entries\/with-attachments\/?$/.test(request.path)) ||
+    (request.method === 'PATCH' &&
+      /^\/entries\/[^/]+\/with-attachments\/?$/.test(request.path));
+  if (multipartUpload && request.is('multipart/form-data')) {
+    next(); // The guarded route runs the bounded multipart parser.
+    return;
+  }
   if (request.is('application/json') === false) {
     response.status(415).json({ message: 'Envie os dados do cofre em JSON.' });
     return;

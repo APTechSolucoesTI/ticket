@@ -2837,6 +2837,38 @@ export type Database = {
           },
         ];
       };
+      vault_entry_attachments: {
+        Row: {
+          id: string;
+          entry_id: string;
+          tenant_id: string;
+          filename: string;
+          description: string;
+          size_bytes: number;
+          ciphertext: string;
+          created_at: string;
+        };
+        Insert: {
+          id: string;
+          entry_id: string;
+          tenant_id: string;
+          filename: string;
+          description: string;
+          size_bytes: number;
+          ciphertext: string;
+          created_at?: string;
+        };
+        Update: Partial<Database["apticket"]["Tables"]["vault_entry_attachments"]["Insert"]>;
+        Relationships: [
+          {
+            foreignKeyName: "vault_entry_attachments_entry_fk";
+            columns: ["entry_id", "tenant_id"];
+            isOneToOne: false;
+            referencedRelation: "vault_entries";
+            referencedColumns: ["id", "tenant_id"];
+          },
+        ];
+      };
       vault_entries: {
         Row: {
           id: string;

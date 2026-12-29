@@ -405,6 +405,41 @@ select lives_ok($$select pg_temp.apply_typed_vault('edit', 5, '{"credential_type
   'printer administration is accepted as a credential type');
 select lives_ok($$select pg_temp.apply_typed_vault('edit', 6, '{"credential_type":"managed_switch_admin"}')$$,
   'managed-switch administration is accepted as a credential type');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 7, '{"attachments":{"add":[{
+  "id":"db610000-0000-4000-8000-000000000001","filename":"rede.txt","description":"Configuração",
+  "size_bytes":1,"ciphertext":"v1.k2026.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.YQ"
+}],"update":[],"remove":[]}}')$$, 'credential edit adds an encrypted attachment atomically');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 8, '{"attachments":{"add":[],"update":[{
+  "id":"db610000-0000-4000-8000-000000000001","description":"Arquivo de configuração"
+}],"remove":[]}}')$$, 'description can be changed without replacing the file');
+select is((select description from apticket.vault_entry_attachments
+  where id = 'db610000-0000-4000-8000-000000000001'), 'Arquivo de configuração', 'description is saved');
+select throws_ok($$select pg_temp.apply_typed_vault('edit', 9, '{"title":"Alteração inválida","attachments":{
+  "add":[],"update":[],"remove":["db610000-0000-4000-8000-000000000002"]
+}}')$$, '22023', 'vault_invalid_attachments', 'unknown attachment rejects the entire edit');
+select lives_ok($$select pg_temp.apply_typed_vault('reveal', 9, '{"attachment_id":"db610000-0000-4000-8000-000000000001"}')$$,
+  'download validates the current credential version and attachment scope');
+select ok(exists(select 1 from apticket.vault_audit where action = 'reveal'
+  and changed_fields = array['attachments'] and protected_field_events @> '[{"label":"Arquivo anexado","action":"reveal"}]'),
+  'download audit contains a fixed label and no filename or contents');
+select lives_ok($$select apticket.vault_apply(
+  'db100000-0000-4000-8000-000000000001', null, 'rotate', 'db500000-0000-4000-8000-000000000004', 9,
+  '{"attachment_ciphertexts":{"db610000-0000-4000-8000-000000000001":"v1.k2027.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBA.Yg"}}',
+  null, null)$$, 'key rotation can replace only the file ciphertext');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 10, '{"attachments":{"add":[{
+  "id":"db610000-0000-4000-8000-000000000002","filename":"extra.txt","description":"Anexo adicional",
+  "size_bytes":1,"ciphertext":"v1.k2027.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBA.Yg"
+}],"update":[],"remove":[]}}')$$, 'the same credential holds multiple attachments');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 11, '{"attachments":{
+  "add":[],"update":[],"remove":["db610000-0000-4000-8000-000000000002"]
+}}')$$, 'a saved attachment can be removed independently');
+select is((select count(*) from apticket.vault_entry_attachments
+  where entry_id = 'db500000-0000-4000-8000-000000000004'),
+  1::bigint, 'removal preserves other attachments');
+reset role;
+set local role authenticated;
+select throws_ok($$select * from apticket.vault_entry_attachments$$, '42501', null,
+  'authenticated clients cannot query attachment metadata or contents directly');
 reset role;
 
 select * from finish();

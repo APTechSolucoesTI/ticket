@@ -16,6 +16,6 @@ import {
     InternalFileUploadGuard,
     UploadCapacityGuard,
   ],
-  exports: [FileUploadService, FileSecurityService],
+  exports: [FileUploadService, FileSecurityService, UploadCapacityGuard],
 })
 export class FilesModule {}

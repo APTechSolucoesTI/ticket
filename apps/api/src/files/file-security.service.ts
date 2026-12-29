@@ -45,13 +45,26 @@ export class FileSecurityService {
       throw new BadRequestException(
         'O arquivo excede o limite permitido para este destino.',
       );
+    return this.validateContent(bytes, filename, declaredMime);
+  }
+
+  validateVaultAttachment(bytes: Buffer, filename: string) {
+    return this.validateContent(bytes, filename, '', true);
+  }
+
+  private async validateContent(
+    bytes: Buffer,
+    filename: string,
+    declaredMime: string,
+    vault = false,
+  ) {
     if (this.active >= 4)
       throw new ServiceUnavailableException(
         'Verificação de arquivos ocupada. Tente novamente em instantes.',
       );
     this.active++;
     try {
-      const mime = await this.detect(bytes, filename, declaredMime);
+      const mime = await this.detect(bytes, filename, declaredMime, vault);
       await this.scan(bytes);
       return mime;
     } finally {
@@ -63,10 +76,11 @@ export class FileSecurityService {
     bytes: Buffer,
     filename: string,
     mime: string,
+    vault: boolean,
   ): Promise<string> {
     return new Promise((resolve, reject) => {
       const worker = new Worker(join(__dirname, 'file-type.worker.mjs'), {
-        workerData: { bytes, filename, mime },
+        workerData: { bytes, filename, mime, vault },
         resourceLimits: {
           maxOldGenerationSizeMb: 64,
           maxYoungGenerationSizeMb: 16,

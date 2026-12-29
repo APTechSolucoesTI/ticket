@@ -8,7 +8,7 @@ import {
   type FormEvent,
 } from "react";
 import { format, parseISO } from "date-fns";
-import { Copy, Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { Copy, Download, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,7 @@ import {
   vaultEntryProtectedFields,
   vaultErrorMessage,
   type VaultEntry,
+  type VaultAttachment,
   type VaultFieldRef,
 } from "./vault-model";
 import { VaultProtectedInput } from "./vault-protected-input";
@@ -358,6 +359,37 @@ function VaultAccessDialogSession({
     }
   }
 
+  async function downloadAttachment(file: VaultAttachment) {
+    const active = grantForDisclosure();
+    if (!active || !details) return;
+    const pending = action.start();
+    if (!pending) return;
+    setError(null);
+    try {
+      const blob = await backendClient.download(
+        `/vault/entries/${details.id}/attachments/${file.id}/download`,
+        { version: details.version, ticketId, viewToken: active.viewToken },
+      );
+      if (!canApplyDisclosure(active, pending.isCurrent)) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onActivity();
+    } catch (failure) {
+      if (!canApplyDisclosure(active, pending.isCurrent)) return;
+      if (failure instanceof BackendHttpError && failure.status === 409) {
+        returnToConfirmation(changedMessage, true);
+      } else {
+        setError(vaultErrorMessage(failure, "Não foi possível baixar o anexo."));
+      }
+    } finally {
+      pending.finish();
+    }
+  }
+
   const visibleDisclosure =
     allowReveal && disclosure && disclosure.expiresAt > Date.now() ? disclosure : null;
 
@@ -393,6 +425,39 @@ function VaultAccessDialogSession({
         {details ? (
           <>
             <VaultEntryDetails entry={details} />
+            {!!details.attachments?.length && (
+              <section className="grid gap-2" aria-label="Anexos">
+                <h3 className="text-sm font-semibold">Anexos</h3>
+                <ul className="divide-y rounded-md border">
+                  {details.attachments.map((file) => (
+                    <li
+                      key={file.id}
+                      className="flex flex-wrap items-center justify-between gap-2 p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="break-all text-sm font-medium">{file.filename}</p>
+                        <p className="break-words text-xs text-muted-foreground">
+                          {file.description}
+                        </p>
+                      </div>
+                      {allowReveal && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className={vaultButtonClass}
+                          aria-label={`Baixar ${file.filename}`}
+                          disabled={action.busy}
+                          onClick={() => void downloadAttachment(file)}
+                        >
+                          <Download aria-hidden="true" /> Baixar
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <ul className="divide-y rounded-md border">
               {vaultEntryProtectedFields(details).map(
                 ({ ref: field, present, label, expiresAt, rotatedAt }) => {

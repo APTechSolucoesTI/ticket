@@ -66,7 +66,8 @@ try {
       throw new Error('type_mismatch');
     mime = allowed[1];
   } else {
-    if (!['txt', 'log', 'csv', 'md', 'json', 'xml'].includes(extension))
+    const vaultConfig = workerData.vault && ['pem', 'crt', 'key', 'ovpn', 'conf', 'ini'].includes(extension);
+    if (!vaultConfig && !['txt', 'log', 'csv', 'md', 'json', 'xml'].includes(extension))
       throw new Error('type_not_allowed');
     const utf16 =
       bytes[0] === 0xff && bytes[1] === 0xfe

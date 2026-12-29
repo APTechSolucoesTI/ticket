@@ -14,18 +14,22 @@ export class BackendHttpError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, binary = false): Promise<T> {
   const token = getToken();
   if (!token) throw new Error("Sessão expirada - faça login novamente.");
   const headers = {
     Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
+    ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
     ...init?.headers,
   };
   const res = await fetch(`/backend${path}`, { ...init, headers });
   handleSessionResponse(res, token);
+  if (binary && res.ok) return (await res.blob()) as T;
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  const body =
+    text && (res.ok || res.headers.get("content-type")?.includes("application/json"))
+      ? JSON.parse(text)
+      : null;
   if (!res.ok) {
     const message = (
       body && typeof body === "object" && "message" in body ? body.message : null
@@ -51,4 +55,8 @@ export const backendClient = {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     }),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  sendFiles: <T>(path: string, method: "POST" | "PATCH", body: FormData) =>
+    request<T>(path, { method, body }),
+  download: (path: string, body: unknown) =>
+    request<Blob>(path, { method: "POST", body: JSON.stringify(body) }, true),
 };

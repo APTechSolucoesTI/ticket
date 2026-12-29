@@ -22,6 +22,7 @@ const linkedMetadataColumns =
   `${metadataColumns},equipment_links:vault_entry_equipments(equipment_id,equipment:equipments!vault_entry_equipments_equipment_fk(name))` as const;
 const ciphertextColumns =
   'login_ciphertext,secret_ciphertext,notes_ciphertext,custom_ciphertexts';
+const attachmentColumns = 'id,filename,description,size_bytes,created_at';
 const auditColumns =
   'id,actor_id,entry_id,company_id,destination_company_id,equipment_id,ticket_id,action,attempted_action,changed_fields,protected_field_events,created_at';
 
@@ -262,6 +263,35 @@ export class VaultStore {
       throw new ConflictException(
         'A credencial mudou. Atualize os dados e tente novamente.',
       );
+    return data;
+  }
+
+  async listAttachments(auth: AuthContext, entry: VaultEntry) {
+    const { data, error } = await this.db
+      .from('vault_entry_attachments')
+      .select(attachmentColumns)
+      .eq('tenant_id', auth.tenantId)
+      .eq('entry_id', entry.id)
+      .order('created_at')
+      .order('id');
+    enforceDatabaseResult(error);
+    return data ?? [];
+  }
+
+  async getAttachment(
+    auth: AuthContext,
+    entry: VaultEntry,
+    attachmentId: string,
+  ) {
+    const { data, error } = await this.db
+      .from('vault_entry_attachments')
+      .select('ciphertext,size_bytes')
+      .eq('tenant_id', auth.tenantId)
+      .eq('entry_id', entry.id)
+      .eq('id', attachmentId)
+      .maybeSingle();
+    enforceDatabaseResult(error);
+    if (!data) throw new NotFoundException('Anexo não encontrado.');
     return data;
   }
 

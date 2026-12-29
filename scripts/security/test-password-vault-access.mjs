@@ -144,13 +144,19 @@ try {
       });
       return;
     }
+    const request = route.request();
+    const upload = action === "with-attachments"
+      ? await new Request(request.url(), {
+          method: request.method(), headers: request.headers(), body: request.postDataBuffer(),
+        }).formData()
+      : undefined;
     requests.push({
       action,
       method: route.request().method(),
       body:
         route.request().method() === "DELETE"
           ? Object.fromEntries(url.searchParams)
-          : route.request().postDataJSON(),
+          : upload ? JSON.parse(upload.get("payload")) : request.postDataJSON(),
     });
     if (delayed && action !== "close") await delayed;
     if (action === "open") {
@@ -207,8 +213,13 @@ try {
       });
       return;
     }
-    if (action === "entries" && requests.at(-1).body.credentialType === "wifi") {
-      const { title, purpose, attributes, customFields } = requests.at(-1).body;
+    if (upload) {
+      const file = upload.get("files");
+      assert.equal(file.name, "vpn.ovpn");
+      assert.equal(await file.text(), "client\n");
+    }
+    if (["entries", "with-attachments"].includes(action) && requests.at(-1).body.credentialType === "wifi") {
+      const { title, purpose, attributes, customFields, attachments } = requests.at(-1).body;
       typedRecord = {
         id: "typed-entry",
         title,
@@ -228,8 +239,11 @@ try {
           rotated_at: "2026-12-07T00:00:00Z",
         })),
         effective_expires_at: customFields[0].expiresAt,
+        attachments: attachments?.add.map((item) => ({ ...item, size_bytes: 7 })),
       };
     }
+    if (action === "download")
+      return route.fulfill({ contentType: "application/octet-stream", body: "client\n" });
     if (action === "copy" || action === "reveal")
       await route.fulfill({ json: { value: "Synthetic protected value" } });
     else await route.fulfill({ status: 204 });
@@ -873,10 +887,16 @@ try {
   const typedBounds = await typedModal.boundingBox();
   assert.ok(typedBounds && typedBounds.x >= 0 && typedBounds.x + typedBounds.width <= 390);
   await page.setViewportSize({ width: 1440, height: 900 });
+  await typedModal.getByLabel("Selecionar arquivos para anexar").setInputFiles({
+    name: "vpn.ovpn", mimeType: "application/octet-stream", buffer: Buffer.from("client\n"),
+  });
+  await page.getByLabel("Descrição do anexo 1").fill("Perfil VPN de teste");
   await password.fill(requestBody.currentPassword);
   await button("Salvar credencial").click();
   await typedModal.waitFor({ state: "detached" });
   const typedCreate = requests.at(-1).body;
+  assert.deepEqual(typedCreate.attachments.add.map(({ filename, description }) => ({ filename, description })),
+    [{ filename: "vpn.ovpn", description: "Perfil VPN de teste" }]);
   assert.deepEqual(typedCreate.attributes, { ssid: "Visita-5G" });
   assert.equal(typedCreate.purpose, "Visitantes");
   assert.deepEqual(
@@ -889,6 +909,11 @@ try {
   await typedDetails.getByText("Visita-5G", { exact: true }).waitFor();
   assert.equal(await secret.count(), 0);
   const openCount = requests.filter(({ action }) => action === "open").length;
+  await typedDetails.getByText("Perfil VPN de teste", { exact: true }).waitFor();
+  const [download] = await Promise.all([page.waitForEvent("download"), button("Baixar vpn.ovpn").click()]);
+  assert.equal(download.suggestedFilename(), "vpn.ovpn");
+  assert.equal(requests.at(-1).body.viewToken, syntheticView);
+  assert.equal(requests.filter(({ action }) => action === "open").length, openCount);
   await button("Revelar Senha Wi-Fi").click();
   await secret.waitFor();
   assert.equal(requests.at(-1).body.field, `custom:${typedCreate.customFields[0].id}`);
@@ -917,6 +942,7 @@ try {
     },
   ]);
   assert.equal(typedEditBody.currentPassword, undefined);
+  assert.equal(typedEditBody.attachments, undefined);
   await button("Filtros").click();
   await selectOption("Tipo de credencial", "Administração de Mesh / Wifi");
   const filteredList = page.waitForRequest(
@@ -946,6 +972,7 @@ try {
   console.log(
     "PASS Wi-Fi presets save and edit labeled fields, filter by purpose, and reveal by field after one confirmation",
   );
+  console.log("PASS attachments carry individual descriptions and download after one confirmation");
 } finally {
   await browser?.close();
   await server.close();

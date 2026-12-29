@@ -6,10 +6,19 @@ export type VaultField = 'login' | 'secret' | 'notes';
 export type VaultFieldRef = VaultField | `custom:${string}`;
 export type VaultCipherContext = {
   tenantId: string;
-  companyId: string;
+  companyId: string | null;
   entryId: string;
-  field: VaultFieldRef;
+  field: VaultFieldRef | `attachment:${string}`;
 };
+
+export function vaultAttachmentContext(
+  tenantId: string,
+  entryId: string,
+  id: string,
+): VaultCipherContext {
+  // An attachment follows the same credential when it is transferred within its tenant.
+  return { tenantId, entryId, companyId: null, field: `attachment:${id}` };
+}
 
 const format = 'v1';
 const keyIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/);
@@ -72,19 +81,20 @@ export class VaultCryptography {
   }
 
   encrypt(value: string, context: VaultCipherContext) {
+    return this.encryptBytes(Buffer.from(value, 'utf8'), context);
+  }
+
+  encryptBytes(value: Buffer, context: VaultCipherContext) {
     const keyId = this.activeKeyId;
     const key = this.keys.get(keyId);
-    if (!key || !value) throw unavailable();
+    if (!key || !value.length) throw unavailable();
     try {
       const iv = randomBytes(ivSize);
       const cipher = createCipheriv('aes-256-gcm', key, iv, {
         authTagLength: tagSize,
       });
       cipher.setAAD(aad(context, keyId));
-      const ciphertext = Buffer.concat([
-        cipher.update(value, 'utf8'),
-        cipher.final(),
-      ]);
+      const ciphertext = Buffer.concat([cipher.update(value), cipher.final()]);
       return [
         format,
         keyId,
@@ -98,6 +108,10 @@ export class VaultCryptography {
   }
 
   decrypt(envelope: string, context: VaultCipherContext) {
+    return this.decryptBytes(envelope, context).toString('utf8');
+  }
+
+  decryptBytes(envelope: string, context: VaultCipherContext) {
     const parts = envelope.split('.');
     if (parts.length !== 5 || parts[0] !== format || !this.active)
       throw unavailable();
@@ -116,7 +130,7 @@ export class VaultCryptography {
       return Buffer.concat([
         decipher.update(decode(ciphertext)),
         decipher.final(),
-      ]).toString('utf8');
+      ]);
     } catch {
       throw unavailable();
     }

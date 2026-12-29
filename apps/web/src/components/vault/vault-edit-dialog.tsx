@@ -32,6 +32,8 @@ import {
   vaultInputClass,
 } from "./vault-controls";
 import {
+  attachmentChanges,
+  type VaultAttachmentDraft,
   generateVaultPassword,
   protectedUpdate,
   vaultCategories,
@@ -53,6 +55,7 @@ import { VaultProtectedInput, VaultProtectedTextarea } from "./vault-protected-i
 import { VaultEquipmentLinks } from "./vault-equipment-links";
 import { initialVaultTypeDraft, prepareVaultTypeChange } from "./vault-credential-types";
 import { VaultTypedProtectedFields, VaultTypeFields } from "./vault-typed-fields";
+import { VaultAttachmentsEditor } from "./vault-attachments";
 
 const tagsFrom = (value: string) => [
   ...new Set(
@@ -344,6 +347,8 @@ export function VaultEditDialog({
   const [requestId] = useState(() => (entry ? undefined : crypto.randomUUID()));
   const [company, setCompany] = useState<VaultOption | null>(null);
   const [typeDraft, setTypeDraft] = useState(() => initialVaultTypeDraft(entry));
+  const [attachments, setAttachments] = useState<VaultAttachmentDraft[]>(entry?.attachments ?? []);
+  const attachmentDraft = attachmentChanges(attachments, entry?.attachments ?? []);
   const savedFields = entry?.custom_fields ?? [];
   const existingEquipments = entry ? vaultEntryEquipments(entry) : [];
   const [equipments, setEquipments] = useState<VaultOption[]>(() =>
@@ -393,6 +398,7 @@ export function VaultEditDialog({
   });
   const requiresPassword =
     !entry ||
+    Boolean(attachmentDraft.changes) ||
     prepareVaultTypeChange(typeDraft, entry).changedValues ||
     Object.keys(protectedUpdate({ login, secret, notes, removals }, entry).patch).length > 0;
   const { errors } = form.formState;
@@ -409,6 +415,10 @@ export function VaultEditDialog({
     setError(null);
     const { valid, patch } = protectedUpdate(draft, entry);
     const typed = prepareVaultTypeChange(typeDraft, entry);
+    if (attachments.some(({ description }) => !description.trim())) {
+      setError("Informe a descrição de todos os anexos.");
+      return;
+    }
     if (typeDraft.credentialType === "custom" && !typeDraft.typeLabel.trim()) {
       setError("Informe um nome para o tipo personalizado.");
       return;
@@ -484,6 +494,7 @@ export function VaultEditDialog({
       entry &&
       !Object.values(changed).some((value) => value !== undefined) &&
       !Object.values(typed.patch).some((value) => value !== undefined) &&
+      !attachmentDraft.changes &&
       !Object.keys(patch).length
     ) {
       onClose();
@@ -495,6 +506,7 @@ export function VaultEditDialog({
       const payload = {
         ...changed,
         ...typed.patch,
+        attachments: attachmentDraft.changes,
         ...patch,
         currentPassword: requiresPassword ? draft.currentPassword : undefined,
         ticketId: scope.ticketId,
@@ -505,9 +517,29 @@ export function VaultEditDialog({
         );
         return;
       }
-      const request = entry
-        ? backendClient.patch(`/vault/entries/${entry.id}`, { ...payload, version: entry.version })
-        : backendClient.post("/vault/entries", { ...payload, companyId, requestId });
+      const body = entry
+        ? { ...payload, version: entry.version }
+        : { ...payload, companyId, requestId };
+      let multipart: FormData | undefined;
+      if (attachmentDraft.files.length) {
+        multipart = new FormData();
+        multipart.set("payload", JSON.stringify(body));
+        attachmentDraft.files.forEach((file) => multipart?.append("files", file));
+      }
+      const request = multipart
+        ? backendClient.sendFiles(
+            entry
+              ? `/vault/entries/${entry.id}/with-attachments`
+              : "/vault/entries/with-attachments",
+            entry ? "PATCH" : "POST",
+            multipart,
+          )
+        : entry
+          ? backendClient.patch(`/vault/entries/${entry.id}`, {
+              ...payload,
+              version: entry.version,
+            })
+          : backendClient.post("/vault/entries", { ...payload, companyId, requestId });
       form.resetField("currentPassword");
       await request;
       if (pending.isCurrent())
@@ -858,6 +890,11 @@ export function VaultEditDialog({
                 })}
             </VaultFieldset>
           )}
+          <VaultAttachmentsEditor
+            items={attachments}
+            onChange={setAttachments}
+            disabled={action.busy}
+          />
           {requiresPassword && (
             <VaultEntryText
               label="Senha atual da sua conta"
