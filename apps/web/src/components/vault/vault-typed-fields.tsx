@@ -15,7 +15,7 @@ import { VaultFieldset, vaultButtonClass, vaultInputClass } from "./vault-contro
 import {
   vaultAttributeKeys,
   vaultAttributeLabels,
-  vaultCredentialTypes,
+  vaultTypeOptions,
   vaultPresets,
   vaultProtectedFieldLimit,
   type VaultCredentialType,
@@ -50,8 +50,10 @@ export function VaultTypeFields({
   onChange,
   disabled,
   saved,
+  savedType,
 }: TypedProps & {
   saved: VaultCustomField[];
+  savedType?: VaultCredentialType;
 }) {
   const id = useId();
   const preset = vaultPresets[draft.credentialType];
@@ -87,7 +89,7 @@ export function VaultTypeFields({
             <SelectValue />
           </SelectTrigger>
           <SelectContent aria-label="Selecionar tipo de credencial">
-            {Object.entries(vaultCredentialTypes).map(([value, label]) => (
+            {vaultTypeOptions(savedType).map(([value, label]) => (
               <SelectItem key={value} value={value}>
                 {label}
               </SelectItem>

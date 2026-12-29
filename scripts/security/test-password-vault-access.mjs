@@ -541,8 +541,9 @@ try {
   assert.equal(await subcategory.inputValue(), "");
   await selectOption("Categoria", "E-mail");
   assert.equal(await subcategory.inputValue(), "SMTP");
-  await button("Tornar principal Switch de teste").click();
-  assert.equal(await combobox("Equipamento principal").innerText(), "Switch de teste");
+  const switchStar = button("Definir Switch de teste como equipamento principal");
+  await switchStar.click();
+  assert.equal(await switchStar.getAttribute("aria-pressed"), "true");
   await edit.getByRole("button", { name: "Salvar credencial", exact: true }).click();
   await edit.waitFor({ state: "detached" });
   assert.deepEqual(requests.filter(({ method }) => method === "PATCH").at(-1).body, {
@@ -593,7 +594,10 @@ try {
   }
   await chooseRowAction("Transferir para outro cliente");
   await selectOption("Cliente de destino", "Outra empresa", "Outra empresa");
-  assert.equal(await combobox("Equipamento principal").innerText(), "Sem equipamento");
+  assert.equal(
+    await page.getByLabel("Equipamentos", { exact: true }).innerText(),
+    "Adicionar equipamentos",
+  );
   await password.fill(requestBody.currentPassword);
   delayed = new Promise((resolve) => {
     release = resolve;
@@ -682,18 +686,21 @@ try {
   });
 
   await button("Cadastrar teste").click();
-  const equipment = combobox("Equipamento principal");
-  const equipmentOptions = selectDialog("Equipamento principal");
+  const equipmentControl = page.getByLabel("Equipamentos", { exact: true });
+  const equipmentEditor = page.getByRole("dialog", { name: "Equipamentos", exact: true });
+  const equipment = combobox("Equipamento 1 · Principal");
+  const equipmentOptions = selectDialog("Equipamento 1 · Principal");
   const equipmentSearch = equipmentOptions.getByRole("combobox", { name: "Buscar opções" });
-  assert.equal(await equipment.isDisabled(), true);
+  assert.equal(await equipmentControl.isDisabled(), true);
   await selectOption("Cliente", "Empresa de teste");
+  await equipmentControl.click();
   await equipment.click();
   await equipmentSearch.fill("Sem correspondência");
   await page.clock.runFor(400);
   await equipmentOptions.getByText("Nenhuma opção encontrada.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await equipmentOptions.waitFor({ state: "hidden" });
-  assert.equal(await equipment.innerText(), "Sem equipamento");
+  assert.equal(await equipment.innerText(), "Selecione o equipamento");
   await equipment.click();
   await equipmentSearch.fill("Equipamento de teste");
   await page.clock.runFor(400);
@@ -705,14 +712,20 @@ try {
     search: "Equipamento de teste",
   });
   assert.equal(await equipment.innerText(), "Equipamento de teste");
-  await selectOption("Adicionar equipamento", "Switch de teste", "Switch de teste");
-  await button("Tornar principal Switch de teste").click();
-  assert.equal(await equipment.innerText(), "Switch de teste");
-  assert.equal(await button("Remover Equipamento de teste").count(), 1);
+  await equipmentEditor.getByRole("button", { name: "Adicionar equipamento", exact: true }).click();
+  await selectOption("Equipamento 2", "Switch de teste", "Switch de teste");
+  await equipmentEditor.getByRole("button", { name: "Concluir", exact: true }).click();
+  await equipmentEditor.waitFor({ state: "hidden" });
+  assert.equal(await equipmentControl.innerText(), "2 equipamentos cadastrados");
+  await switchStar.click();
+  assert.equal(await switchStar.getAttribute("aria-pressed"), "true");
+  await button("Remover equipamento Equipamento de teste").click();
+  assert.equal(await equipmentControl.innerText(), "1 equipamento cadastrado");
+  assert.equal(await switchStar.getAttribute("aria-pressed"), "true");
   await selectOption("Cliente", "Outra empresa", "Outra empresa");
   assert.deepEqual(optionQueries.at(-1), { search: "Outra empresa" });
-  assert.equal(await equipment.innerText(), "Sem equipamento");
-  assert.equal(await button("Remover Equipamento de teste").count(), 0);
+  assert.equal(await equipmentControl.innerText(), "Adicionar equipamentos");
+  assert.equal(await button("Remover equipamento Equipamento de teste").count(), 0);
   await combobox("Categoria").press("ArrowDown");
   const categoryOptions = selectDialog("Categoria");
   await categoryOptions.getByRole("combobox", { name: "Buscar opções" }).fill("Servidor");
@@ -724,12 +737,17 @@ try {
   const address = page.getByRole("textbox", { name: "Endereço", exact: true });
   const port = page.getByRole("textbox", { name: "Porta", exact: true });
   const label = page.getByRole("textbox", { name: "Rótulo (opcional)", exact: true });
+  assert.equal(await label.first().inputValue(), "");
+  assert.equal(await label.first().evaluate((input) => input.readOnly), true);
   await address.first().fill("ssh.example.test");
   await port.first().fill("22");
+  await label.first().focus();
   await label.first().fill("SSH");
   await button("Adicionar endereço").click();
   await address.last().fill("panel.example.test");
   await port.last().fill("443");
+  assert.equal(await label.last().inputValue(), "");
+  await label.last().focus();
   await label.last().fill("Painel");
   await button("Adicionar endereço").click();
   await address.last().fill("remove.example.test");
@@ -817,7 +835,30 @@ try {
   await button("Credenciais").click();
   await button("Nova credencial").click();
   await selectOption("Cliente", "Empresa de teste");
-  await selectOption("Tipo de credencial", "Wi-Fi");
+  await combobox("Tipo de credencial").click();
+  const typeOptions = selectDialog("Tipo de credencial");
+  const expectedTypes = [
+    "Acessos",
+    "Administração de Acess Point",
+    "Administração de Impressoras",
+    "Administração de Mesh / Wifi",
+    "Administração de Modens ou Roteadores",
+    "Administração de Rede",
+    "Administração de Switch Gerenciados",
+    "Conexão PPPOe",
+    "Monitoramento de Rede",
+    "Tipo Personalizado",
+    "VPN por Usuário",
+  ];
+  await typeOptions.getByRole("option", { name: expectedTypes[0], exact: true }).waitFor();
+  assert.deepEqual(
+    (await typeOptions.getByRole("option").allTextContents()).map((text) => text.trim()),
+    expectedTypes,
+  );
+  await typeOptions
+    .getByRole("option", { name: "Administração de Mesh / Wifi", exact: true })
+    .click();
+  await typeOptions.waitFor({ state: "hidden" });
   await page.getByLabel("Título", { exact: true }).fill("Rede Wi-Fi sintética");
   await page.getByLabel("SSID", { exact: true }).fill("Visita-5G");
   await page.getByLabel("Finalidade", { exact: true }).fill("Visitantes");
@@ -877,7 +918,7 @@ try {
   ]);
   assert.equal(typedEditBody.currentPassword, undefined);
   await button("Filtros").click();
-  await selectOption("Tipo de credencial", "Wi-Fi");
+  await selectOption("Tipo de credencial", "Administração de Mesh / Wifi");
   const filteredList = page.waitForRequest(
     (request) => new URL(request.url()).searchParams.get("purpose") === "Visitantes",
   );

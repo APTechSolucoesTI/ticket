@@ -399,6 +399,12 @@ select is((select equipment_id from apticket.vault_entry_equipments
 select is((select custom_fields from apticket.vault_entries where id = 'db500000-0000-4000-8000-000000000004'),
   (select custom_fields from typed_rotation_snapshot),
   'system key rotation and transfer preserve field metadata including the last value rotation');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 4, '{"credential_type":"access_point_admin"}')$$,
+  'access-point administration is accepted as a credential type');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 5, '{"credential_type":"printer_admin"}')$$,
+  'printer administration is accepted as a credential type');
+select lives_ok($$select pg_temp.apply_typed_vault('edit', 6, '{"credential_type":"managed_switch_admin"}')$$,
+  'managed-switch administration is accepted as a credential type');
 reset role;
 
 select * from finish();

@@ -269,15 +269,18 @@ function VaultEntryText({
   className,
   type,
   protectedField = false,
+  preventAutofill = false,
   description,
   ...props
 }: ComponentProps<typeof Input> & {
   label: string;
   error?: string;
   protectedField?: boolean;
+  preventAutofill?: boolean;
   description?: string;
 }) {
   const id = useId();
+  const [editing, setEditing] = useState(false);
   const inputProps = {
     ...props,
     id,
@@ -291,7 +294,23 @@ function VaultEntryText({
       {protectedField ? (
         <VaultProtectedInput {...inputProps} label={label} />
       ) : (
-        <Input {...inputProps} type={type} />
+        <Input
+          {...inputProps}
+          type={type}
+          readOnly={props.readOnly || (preventAutofill && !editing)}
+          onFocus={(event) => {
+            if (preventAutofill) setEditing(true);
+            props.onFocus?.(event);
+          }}
+          onPointerDown={(event) => {
+            if (preventAutofill) setEditing(true);
+            props.onPointerDown?.(event);
+          }}
+          onBlur={(event) => {
+            if (preventAutofill) setEditing(false);
+            props.onBlur?.(event);
+          }}
+        />
       )}
       {description && !error && (
         <p id={`${id}-description`} className="text-xs text-muted-foreground">
@@ -531,7 +550,7 @@ export function VaultEditDialog({
               : "Informe uma senha, um segredo ou uma nota para guardar no cofre."}
           </DialogDescription>
         </DialogHeader>
-        <form className="space-y-4" onSubmit={form.handleSubmit(save)}>
+        <form className="space-y-4" autoComplete="off" onSubmit={form.handleSubmit(save)}>
           <VaultFieldset label="Vínculo" className="sm:grid-cols-2">
             {entry || scope.companyId ? (
               <div className="grid content-start gap-2">
@@ -575,6 +594,7 @@ export function VaultEditDialog({
           <VaultTypeFields
             draft={typeDraft}
             saved={savedFields}
+            savedType={entry?.credential_type}
             disabled={action.busy}
             onChange={(next) => {
               if (
@@ -701,6 +721,7 @@ export function VaultEditDialog({
                       label="Rótulo (opcional)"
                       className="min-w-0 flex-1"
                       autoComplete="off"
+                      preventAutofill
                       maxLength={80}
                       disabled={action.busy}
                       error={rowErrors?.label?.message}

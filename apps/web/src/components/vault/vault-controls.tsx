@@ -17,6 +17,8 @@ import { buildVaultPath, type VaultOption, type VaultOptions } from "./vault-mod
 const noOption = "none";
 
 export function VaultOptionSelect({
+  id: inputId,
+  hideLabel = false,
   kind,
   label,
   value,
@@ -31,6 +33,8 @@ export function VaultOptionSelect({
   excludeIds,
   allowEmpty = !required,
 }: {
+  id?: string;
+  hideLabel?: boolean;
   kind: keyof VaultOptions;
   label: string;
   value: VaultOption | null;
@@ -45,7 +49,8 @@ export function VaultOptionSelect({
   excludeIds?: readonly string[];
   allowEmpty?: boolean;
 }) {
-  const id = useId();
+  const fallbackId = useId();
+  const id = inputId ?? fallbackId;
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const search = useVaultSearch(text);
@@ -95,10 +100,12 @@ export function VaultOptionSelect({
 
   return (
     <div className="grid content-start gap-2">
-      <Label htmlFor={id}>
-        {label}
-        {required && <span aria-hidden="true"> *</span>}
-      </Label>
+      {!hideLabel && (
+        <Label htmlFor={id}>
+          {label}
+          {required && <span aria-hidden="true"> *</span>}
+        </Label>
+      )}
       <Select
         value={value?.id ?? ""}
         required={required}
