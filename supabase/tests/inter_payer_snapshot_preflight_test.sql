@@ -31,6 +31,9 @@ values('f8600000-0000-0000-0000-000000000001','f8100000-0000-0000-0000-000000000
  (date_trunc('month',(now() at time zone 'America/Sao_Paulo')::date)-interval '1 month')::date,100,'Payer test');
 select apticket.close_billing_cycles('f8500000-0000-0000-0000-000000000001',(now() at time zone 'America/Sao_Paulo')::date,1);
 select set_config('test.receivable',(select id::text from apticket.contas_receber where contrato_id='f8500000-0000-0000-0000-000000000001'),true);
+-- Keep the payer fixture eligible for confirmation after the cycle's due date.
+update apticket.contas_receber set vencimento_em = greatest(vencimento_em, current_date + 1)
+where id = current_setting('test.receivable')::uuid;
 
 set local role authenticated;
 select set_config('request.jwt.claims',apticket_appsec.claims('{"sub":"f8200000-0000-0000-0000-000000000001","role":"authenticated","app":"apticket"}'::jsonb)::text,true);
