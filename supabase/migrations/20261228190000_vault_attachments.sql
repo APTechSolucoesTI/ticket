@@ -23,6 +23,9 @@ alter table apticket.vault_entry_attachments enable row level security;
 revoke all on apticket.vault_entry_attachments from public, anon, authenticated, service_role;
 grant select on apticket.vault_entry_attachments to service_role;
 create policy vault_entry_attachments_server_read on apticket.vault_entry_attachments for select to service_role using (true);
+create policy apticket_session_required on apticket.vault_entry_attachments
+  as restrictive for all to authenticated using ((select apticket_auth_private.session_is_current()))
+  with check ((select apticket_auth_private.session_is_current()));
 create index vault_entry_attachments_entry_idx on apticket.vault_entry_attachments(entry_id, tenant_id, created_at, id);
 
 create function apticket_security_private.vault_update_attachments(_entry uuid, _tenant uuid, _changes jsonb, _rotate boolean)
